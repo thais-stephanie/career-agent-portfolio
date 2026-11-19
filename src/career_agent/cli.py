@@ -18,7 +18,7 @@ import contextlib
 import sqlite3
 import sys
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Any
 
 import typer
 from dotenv import load_dotenv
@@ -75,7 +75,26 @@ def _force_utf8_output() -> None:
 _force_utf8_output()
 
 
-app = typer.Typer(
+class _CareerAgentApp(typer.Typer):
+    """The command line, with one refusal reported as a sentence.
+
+    A catalogue upgrade the gate refuses (storage/catalogue_gate.py) can
+    surface from any command that migrates before it works. It is a refusal
+    with a reason, not a malfunction, so it is printed as that reason with
+    exit code 3 instead of a traceback. Nothing was changed when it is raised.
+    """
+
+    def __call__(self, *args: Any, **kwargs: Any) -> Any:
+        from career_agent.storage.catalogue_gate import CatalogueUpgradeRefused
+
+        try:
+            return super().__call__(*args, **kwargs)
+        except CatalogueUpgradeRefused as exc:
+            typer.secho(str(exc), fg=typer.colors.RED, err=True)
+            raise SystemExit(3) from exc
+
+
+app = _CareerAgentApp(
     add_completion=False,
     no_args_is_help=True,
     help="Career Agent: local job discovery, eligibility and Search Fit.",

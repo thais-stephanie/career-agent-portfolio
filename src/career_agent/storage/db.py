@@ -315,10 +315,10 @@ def migrate(conn: sqlite3.Connection, directory: Path = MIGRATIONS_DIR) -> list[
     if side == "profile":
         from career_agent.storage.catalogue import ensure_profile_tables
 
-        with transaction(conn):
-            ensure_profile_tables(conn)
         # The catalogue is migrated on its own connection, where its tables
-        # are `main`, before the profile's own migrations run.
+        # are `main`, before the profile's own migrations run -- and before
+        # anything is written to the profile, so a catalogue upgrade the gate
+        # refuses leaves BOTH files exactly as they were.
         shared = attached_path(conn)
         if shared is not None:
             other = connect(shared)
@@ -326,8 +326,20 @@ def migrate(conn: sqlite3.Connection, directory: Path = MIGRATIONS_DIR) -> list[
                 migrate(other, directory)
             finally:
                 other.close()
+        with transaction(conn):
+            ensure_profile_tables(conn)
+    pending = pending_migrations(conn, directory)
+    authorisation = None
+    if side == "catalogue" and pending:
+        # NO CATALOGUE UPGRADE WITHOUT A VERIFIED COPY OF IT (catalogue_gate).
+        # Every path that migrates reaches this line: the launcher through the
+        # profile host, every command that migrates before it works, and
+        # `career-agent migrate` itself.
+        from career_agent.storage import catalogue_gate
+
+        authorisation = catalogue_gate.authorise(conn, pending)
     applied: list[Migration] = []
-    for migration in pending_migrations(conn, directory):
+    for migration in pending:
         runs = side == "single" or migration.scope is None or migration.scope == side
         try:
             with transaction(conn):
@@ -340,6 +352,10 @@ def migrate(conn: sqlite3.Connection, directory: Path = MIGRATIONS_DIR) -> list[
         except sqlite3.Error as exc:
             raise MigrationError(f"migration {migration.path.name} failed: {exc}") from exc
         applied.append(migration)
+    if authorisation is not None:
+        from career_agent.storage import catalogue_gate
+
+        catalogue_gate.finish(authorisation)
     return applied
 
 

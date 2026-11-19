@@ -1414,6 +1414,10 @@ def _backup_catalogue(db: Path, out: Path | None) -> None:
             ("open postings", result.open_jobs),
             ("catalogue schema", result.schema),
             ("verified", "yes: read back whole, and the database passed quick_check"),
+            (
+                "upgrade check",
+                "registered: a catalogue upgrade from this exact state may now run",
+            ),
             ("profile data", "none: each profile is backed up on its own"),
             ("database bytes", result.database_bytes),
         ]

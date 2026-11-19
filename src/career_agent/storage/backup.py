@@ -31,6 +31,7 @@ import zipfile
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 #: Filenames that must never enter a backup, whatever directory they sit in.
 #:
@@ -269,6 +270,10 @@ class CatalogueBackupResult:
     #: True once the archive read back whole and the database inside passed
     #: `PRAGMA quick_check`. An archive that does not is removed, never kept.
     verified: bool = False
+    #: The catalogue as the archive holds it (`catalogue_gate.State`), and the
+    #: entry recorded for the upgrade gate once the archive was verified.
+    state: Any = None
+    registered: dict[str, Any] | None = None
 
 
 class CatalogueBackupNotVerified(ValueError):
@@ -293,7 +298,7 @@ def _archive_reads_back(archive: Path, staged: Path) -> bool:
 
 
 def create_catalogue_backup(
-    *, catalogue: Path, destination: Path, staging: Path
+    *, catalogue: Path, destination: Path, staging: Path, register: bool = True
 ) -> CatalogueBackupResult:
     """One archive holding the shared job catalogue and nothing else.
 
@@ -335,6 +340,15 @@ def create_catalogue_backup(
             )
     finally:
         live.close()
+    from career_agent.storage import catalogue_gate
+
+    # What the archive holds is read from the SNAPSHOT, the consistent copy,
+    # never from the live file another process may be writing.
+    held = sqlite3.connect(f"file:{snapshot}?mode=ro", uri=True)
+    try:
+        result.state = catalogue_gate.state_of(held)
+    finally:
+        held.close()
     result.database_bytes = snapshot.stat().st_size
     manifest = json.dumps(
         {
@@ -344,6 +358,10 @@ def create_catalogue_backup(
             "jobs": result.jobs,
             "open_jobs": result.open_jobs,
             "schema": result.schema,
+            # What the catalogue upgrade gate compares (storage/catalogue_gate.py).
+            "catalogue_id": result.state.catalogue_id,
+            "ledger": result.state.ledger,
+            "population_revision": result.state.population_revision,
             "contains_profile_data": (
                 "No. Public job data only: postings, descriptions, source payloads, "
                 "employers, boards and the search index. No CV, evidence, preferences, "
@@ -373,4 +391,8 @@ def create_catalogue_backup(
             f"the catalogue archive did not read back as sound and was removed: {destination}"
         )
     result.verified = True
+    if register:
+        # Only a VERIFIED archive is registered: the gate re-checks its size,
+        # sha256 and manifest before it lets a catalogue upgrade run.
+        result.registered = catalogue_gate.register_backup(catalogue, destination, result.state)
     return result

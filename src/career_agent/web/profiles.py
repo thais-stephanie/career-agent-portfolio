@@ -97,6 +97,7 @@ class ProfileHost:
 
     def _build(self, profile: Profile, db: Path, config_dir: Path) -> JobsApi:
         from career_agent.runtime import RuntimeMode, identity_of
+        from career_agent.storage.catalogue_gate import CatalogueUpgradeRefused
         from career_agent.storage.db import connect, migrate
         from career_agent.web.api import JobsApi
         from career_agent.web.server import ServerConfig
@@ -104,8 +105,14 @@ class ProfileHost:
         sync_shipped_config(self.root, profile)
         conn = connect(db)
         try:
+            # The catalogue gate first: a refused catalogue upgrade must not
+            # cost the person a profile copy, and changes nothing.
+            self._check_catalogue_upgrade(conn)
             self._backup_before_upgrade(conn, profile, db, config_dir)
-            migrate(conn)
+            try:
+                migrate(conn)
+            except CatalogueUpgradeRefused as exc:
+                raise ProfileError(str(exc)) from exc
             identity_of(conn, RuntimeMode.PERSONAL)
             bind_database(conn, profile.id)
             # The employer boards the product ships with, added to a new
@@ -125,6 +132,32 @@ class ProfileHost:
             if runner is not None:
                 self.gate(api, runner)
         return api
+
+    def _check_catalogue_upgrade(self, conn: Any) -> None:
+        """Refuse, before anything is copied or written, a catalogue upgrade the
+        gate would refuse (storage/catalogue_gate.py). `migrate()` checks again;
+        this only makes the refusal come first. Read only."""
+        import sqlite3
+
+        from career_agent.storage import catalogue_gate
+        from career_agent.storage.catalogue import attached_path
+        from career_agent.storage.db import pending_migrations
+
+        shared = attached_path(conn)
+        if shared is None or not Path(shared).exists():
+            return
+        other = sqlite3.connect(f"file:{shared}?mode=ro", uri=True)
+        other.row_factory = sqlite3.Row
+        try:
+            try:
+                pending = pending_migrations(other)
+            except Exception:  # noqa: BLE001 - migrate() reports its own refusals
+                return
+            catalogue_gate.check(other, pending)
+        except catalogue_gate.CatalogueUpgradeRefused as exc:
+            raise ProfileError(str(exc)) from exc
+        finally:
+            other.close()
 
     def _backup_before_upgrade(
         self, conn: Any, profile: Profile, db: Path, config_dir: Path

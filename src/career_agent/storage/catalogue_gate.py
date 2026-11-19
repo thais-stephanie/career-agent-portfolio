@@ -1,0 +1,464 @@
+"""No catalogue upgrade without a verified copy of the catalogue as it is now.
+
+The shared job catalogue (`data/shared/catalogue.db`) is changed by
+catalogue-scoped migrations and is never copied automatically: at the size it
+reaches (about 10 GB on a large installation) an unasked copy would stall the
+launcher for a quarter of an hour and fill the system's temporary folder.
+So the copy is the person's act (`career-agent backup --catalogue`), and this
+module makes it a REQUIREMENT the program checks, not advice in a document.
+
+THE RULE. Before `migrate()` applies a migration that changes a catalogue that
+already holds postings, it needs a catalogue backup that:
+
+1. was registered by `career-agent backup --catalogue` in this catalogue's
+   folder (`catalogue-backups.json`, beside `catalogue.db`), after the archive
+   was read back and its database passed `PRAGMA quick_check`;
+2. names THIS catalogue (`catalogue_identity.catalogue_id`);
+3. holds this catalogue's ledger exactly (the same migrations, by version and
+   name), so a copy from an older schema step cannot authorise a later one;
+4. holds this catalogue's state (its postings count and the population
+   counter every write to `job` advances), so a copy made before the
+   catalogue changed again cannot authorise it either;
+5. is still the file that was verified: present, the same size and the same
+   sha256, and its own `MANIFEST.json` names the same catalogue and ledger.
+
+Anything less is a refusal with a reason in words; nothing is written to any
+database. The refusal is recorded in `catalogue-backups.json` too.
+
+RESUMING. A catalogue upgrade authorised by a backup is recorded before its
+first statement and marked finished after its last. If it stops in between
+(a failure, a closed window), the next attempt may continue it on the same
+authority, but only while the backup that authorised it still verifies, and
+only while the catalogue holds that upgrade's own steps and nothing else.
+
+EXEMPT, because there is nothing to lose: a catalogue with no ledger yet (a
+fresh installation) and a catalogue with no postings. A one-file installation
+(never split) has no shared catalogue; its postings live in the profile, which
+the automatic profile copy covers on the launcher's path.
+
+THE ONLY WAY PAST IT is the environment variable
+`CAREER_AGENT_ALLOW_CATALOGUE_UPGRADE_WITHOUT_BACKUP=1`, read at the moment of
+the upgrade. It is printed, and recorded as `OVERRIDDEN` with the time and the
+schema steps. There is no configuration key and no default that does this.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import hashlib
+import json
+import os
+import sqlite3
+import sys
+import zipfile
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+from career_agent.storage.db import MigrationError
+
+REGISTRY_FILE = "catalogue-backups.json"
+OVERRIDE_ENV = "CAREER_AGENT_ALLOW_CATALOGUE_UPGRADE_WITHOUT_BACKUP"
+#: How many refusals the registry keeps. They are a record for a person, not a log.
+KEEP_REFUSALS = 20
+
+
+class CatalogueUpgradeRefused(MigrationError):
+    """A catalogue migration was refused: no verified backup of the catalogue
+    as it is now. `code` is stable (for tests and the registry); `str()` is
+    the sentence a person reads."""
+
+    def __init__(self, code: str, message: str) -> None:
+        super().__init__(message)
+        self.code = code
+
+
+@dataclass(frozen=True)
+class State:
+    """What a backup must match: the catalogue as it is."""
+
+    catalogue_id: str | None
+    ledger: dict[str, str]
+    population_revision: int | None
+    jobs: int
+
+    @property
+    def schema(self) -> int:
+        return max((int(v) for v in self.ledger), default=0)
+
+    def as_dict(self) -> dict[str, Any]:
+        return {
+            "catalogue_id": self.catalogue_id,
+            "schema": self.schema,
+            "ledger": self.ledger,
+            "population_revision": self.population_revision,
+            "jobs": self.jobs,
+        }
+
+
+@dataclass(frozen=True)
+class Authorisation:
+    """Why this catalogue upgrade may go ahead, as recorded."""
+
+    how: str  # BACKUP, RESUMED, OVERRIDDEN, EMPTY
+    record_id: str
+    registry: Path
+
+
+def _has_table(conn: sqlite3.Connection, name: str) -> bool:
+    return (
+        conn.execute(
+            "SELECT 1 FROM main.sqlite_master WHERE type = 'table' AND name = ?", (name,)
+        ).fetchone()
+        is not None
+    )
+
+
+def state_of(conn: sqlite3.Connection) -> State:
+    """The catalogue's identity, ledger and write state, read only."""
+    catalogue_id = None
+    if _has_table(conn, "catalogue_identity"):
+        row = conn.execute(
+            "SELECT catalogue_id FROM main.catalogue_identity WHERE id = 'singleton'"
+        ).fetchone()
+        catalogue_id = str(row[0]) if row else None
+    ledger: dict[str, str] = {}
+    if _has_table(conn, "schema_migration"):
+        ledger = {
+            str(int(r[0])): str(r[1])
+            for r in conn.execute("SELECT version, name FROM main.schema_migration")
+        }
+    population = None
+    if _has_table(conn, "compute_revision"):
+        row = conn.execute(
+            "SELECT population_revision FROM main.compute_revision WHERE id = 'singleton'"
+        ).fetchone()
+        population = int(row[0]) if row else None
+    jobs = 0
+    if _has_table(conn, "job"):
+        jobs = int(conn.execute("SELECT COUNT(*) FROM main.job").fetchone()[0])
+    return State(catalogue_id, ledger, population, jobs)
+
+
+def registry_path(catalogue_file: Path) -> Path:
+    return Path(catalogue_file).parent / REGISTRY_FILE
+
+
+def read_registry(path: Path) -> dict[str, Any]:
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        if isinstance(data, dict):
+            data.setdefault("backups", [])
+            data.setdefault("upgrades", [])
+            data.setdefault("refusals", [])
+            return data
+    except (OSError, ValueError):
+        pass
+    return {"version": 1, "backups": [], "upgrades": [], "refusals": []}
+
+
+def _write_registry(path: Path, data: dict[str, Any]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_name(path.name + ".tmp")
+    temporary.write_text(json.dumps(data, indent=2, sort_keys=True), encoding="utf-8")
+    os.replace(temporary, path)
+
+
+def _now() -> str:
+    return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+_SHA_CACHE: dict[tuple[str, int, int], str] = {}
+
+
+def sha256_of(path: Path) -> str:
+    """The file's sha256, remembered for as long as its size and mtime hold
+    (the host checks before it copies the profile and `migrate()` again)."""
+    stat = path.stat()
+    key = (str(path.resolve()), stat.st_size, stat.st_mtime_ns)
+    if key not in _SHA_CACHE:
+        digest = hashlib.sha256()
+        with path.open("rb") as handle:
+            for block in iter(lambda: handle.read(1024 * 1024), b""):
+                digest.update(block)
+        _SHA_CACHE[key] = digest.hexdigest()
+    return _SHA_CACHE[key]
+
+
+def register_backup(catalogue_file: Path, archive: Path, snapshot_state: State) -> dict[str, Any]:
+    """Record a catalogue backup that `create_catalogue_backup` has VERIFIED.
+
+    Called only after the archive read back and its database passed
+    `quick_check`; `snapshot_state` is read from that verified snapshot."""
+    path = registry_path(catalogue_file)
+    data = read_registry(path)
+    archive = Path(archive).resolve()
+    entry = {
+        "archive": str(archive),
+        "bytes": archive.stat().st_size,
+        "sha256": sha256_of(archive),
+        "created_at": _now(),
+        "verified": True,
+        **snapshot_state.as_dict(),
+    }
+    data["backups"] = [b for b in data["backups"] if b.get("archive") != entry["archive"]]
+    data["backups"].append(entry)
+    _write_registry(path, data)
+    return entry
+
+
+def _changing(pending: list[Any]) -> list[Any]:
+    """The pending migrations that run SQL on a catalogue (`migrate()`'s own
+    rule): catalogue-scoped, or unscoped from before scopes existed. A
+    profile-scoped one only adds a ledger row here."""
+    return [m for m in pending if m.scope in (None, "catalogue")]
+
+
+def _archive_manifest(archive: Path) -> dict[str, Any] | None:
+    try:
+        with zipfile.ZipFile(archive) as opened:
+            data = json.loads(opened.read("MANIFEST.json"))
+            return data if isinstance(data, dict) else None
+    except (OSError, KeyError, ValueError, zipfile.BadZipFile):
+        return None
+
+
+def _backup_problem(entry: dict[str, Any], now: State) -> str | None:
+    """Why this registered backup cannot authorise the upgrade, or None."""
+    archive = Path(str(entry.get("archive", "")))
+    if not entry.get("verified"):
+        return "NOT_VERIFIED"
+    if not archive.is_file():
+        return "ARCHIVE_MISSING"
+    if archive.stat().st_size != entry.get("bytes") or sha256_of(archive) != entry.get("sha256"):
+        return "ARCHIVE_CHANGED"
+    inside = _archive_manifest(archive)
+    if (
+        inside is None
+        or inside.get("catalogue_id") != now.catalogue_id
+        or inside.get("ledger") != now.ledger
+    ):
+        return "MANIFEST_MISMATCH"
+    return None
+
+
+def _sentence(code: str, now: State, catalogue_file: Path, detail: str = "") -> str:
+    how = (
+        "Close Career Agent, then make one in its folder with "
+        '`career-agent backup --catalogue --profile "<profile name>"` '
+        "(on Windows `.\\.venv\\Scripts\\career-agent.exe backup --catalogue --profile "
+        '"My profile"`) and start it again. The copy needs free disk space about the '
+        "size of the catalogue in the system's temporary folder, plus the archive."
+    )
+    why = {
+        "NO_BACKUP": "there is no verified backup of the shared job catalogue",
+        "OTHER_CATALOGUE": "the registered backups are of another job catalogue",
+        "SCHEMA_MISMATCH": (
+            f"no verified backup holds the catalogue at its current step ({now.schema}); "
+            "a backup from another step does not count"
+        ),
+        "STATE_CHANGED": (
+            "the catalogue changed after its last verified backup (postings were "
+            "written since), so that backup is not the catalogue as it is now"
+        ),
+        "ARCHIVE_MISSING": "the verified backup's archive is no longer where it was made",
+        "ARCHIVE_CHANGED": (
+            "the verified backup's archive changed after it was verified (its size or "
+            "sha256 no longer match): it may be damaged"
+        ),
+        "MANIFEST_MISMATCH": (
+            "the backup archive does not describe this catalogue at this step "
+            "(its MANIFEST.json names another catalogue or another schema)"
+        ),
+        "NOT_VERIFIED": "the registered backup was never verified",
+        "AUDIT_UNWRITABLE": "the upgrade could not be recorded before it started",
+    }.get(code, code)
+    return (
+        f"The shared job catalogue was NOT upgraded and nothing was changed: {why}"
+        f"{(' (' + detail + ')') if detail else ''}. This version changes the catalogue "
+        f"at {catalogue_file}, and Career Agent does not copy it on its own. {how}"
+    )
+
+
+def _refuse(
+    registry: Path, data: dict[str, Any], code: str, now: State, catalogue_file: Path, detail=""
+) -> CatalogueUpgradeRefused:
+    message = _sentence(code, now, catalogue_file, detail)
+    data["refusals"] = [
+        *data["refusals"][-(KEEP_REFUSALS - 1) :],
+        {"at": _now(), "code": code, "catalogue_id": now.catalogue_id, "schema": now.schema},
+    ]
+    # A refusal must not fail for want of a record.
+    with contextlib.suppress(OSError):
+        _write_registry(registry, data)
+    return CatalogueUpgradeRefused(code, message)
+
+
+def _catalogue_file(conn: sqlite3.Connection) -> Path | None:
+    for row in conn.execute("PRAGMA database_list"):
+        if str(row[1]) == "main" and row[2]:
+            return Path(str(row[2]))
+    return None
+
+
+def _resumable(data: dict[str, Any], now: State, changing: list[Any]) -> dict[str, Any] | None:
+    """An unfinished upgrade of this catalogue authorised by a backup that
+    still verifies, whose own steps are all this catalogue holds beyond where
+    it started."""
+    held = set(now.ledger)
+    for record in reversed(data["upgrades"]):
+        if (
+            record.get("finished_at")
+            or record.get("how") not in ("BACKUP", "RESUMED")
+            or record.get("catalogue_id") != now.catalogue_id
+        ):
+            continue
+        start = set(record.get("from_ledger", {}))
+        planned = {str(v) for v in record.get("planned", [])}
+        if not (start <= held <= start | planned):
+            continue
+        if not {str(m.version) for m in changing} <= planned:
+            continue
+        archive = Path(str(record.get("archive", "")))
+        if archive.is_file() and sha256_of(archive) == record.get("archive_sha256"):
+            return record
+    return None
+
+
+def decide(
+    conn: sqlite3.Connection, pending: list[Any]
+) -> tuple[str, dict[str, Any] | None, State, Path | None]:
+    """What the gate would do, read only: (`ALLOW_*` or a refusal code, the
+    backup or upgrade record behind it, the state, the catalogue file)."""
+    now = state_of(conn)
+    catalogue_file = _catalogue_file(conn)
+    changing = _changing(pending)
+    if not changing or not now.ledger:
+        return "ALLOW_NOTHING_TO_PROTECT", None, now, catalogue_file
+    if now.jobs == 0:
+        return "ALLOW_EMPTY", None, now, catalogue_file
+    if catalogue_file is None:
+        return "NO_BACKUP", None, now, catalogue_file
+    data = read_registry(registry_path(catalogue_file))
+    backups = data["backups"]
+    if not backups:
+        resumed = _resumable(data, now, changing)
+        return (
+            ("ALLOW_RESUMED", resumed, now, catalogue_file)
+            if resumed
+            else (
+                "NO_BACKUP",
+                None,
+                now,
+                catalogue_file,
+            )
+        )
+    same_id = [b for b in backups if b.get("catalogue_id") == now.catalogue_id]
+    same_ledger = [b for b in same_id if b.get("ledger") == now.ledger]
+    same_state = [
+        b
+        for b in same_ledger
+        if b.get("jobs") == now.jobs and b.get("population_revision") == now.population_revision
+    ]
+    problem = None
+    for entry in reversed(same_state):
+        problem = _backup_problem(entry, now)
+        if problem is None:
+            return "ALLOW_BACKUP", entry, now, catalogue_file
+    resumed = _resumable(data, now, changing)
+    if resumed:
+        return "ALLOW_RESUMED", resumed, now, catalogue_file
+    if problem:
+        return problem, None, now, catalogue_file
+    if not same_id:
+        return "OTHER_CATALOGUE", None, now, catalogue_file
+    if not same_ledger:
+        return "SCHEMA_MISMATCH", None, now, catalogue_file
+    return "STATE_CHANGED", None, now, catalogue_file
+
+
+def check(conn: sqlite3.Connection, pending: list[Any]) -> None:
+    """Raise `CatalogueUpgradeRefused` when the upgrade would be refused.
+
+    Writes no database. The override is honoured here as in `authorise`,
+    so a caller that checks first (the profile host, before it copies the
+    profile) and `migrate()` afterwards agree."""
+    verdict, _, now, catalogue_file = decide(conn, pending)
+    if verdict.startswith("ALLOW") or os.environ.get(OVERRIDE_ENV) == "1":
+        return
+    if catalogue_file is None:
+        raise CatalogueUpgradeRefused(verdict, _sentence(verdict, now, Path("catalogue.db")))
+    registry = registry_path(catalogue_file)
+    raise _refuse(registry, read_registry(registry), verdict, now, catalogue_file)
+
+
+def authorise(conn: sqlite3.Connection, pending: list[Any]) -> Authorisation | None:
+    """Called by `migrate()` on a catalogue connection, before its first
+    statement. Returns None when there is nothing to protect; otherwise
+    records the upgrade (or raises `CatalogueUpgradeRefused`)."""
+    verdict, record, now, catalogue_file = decide(conn, pending)
+    if verdict == "ALLOW_NOTHING_TO_PROTECT":
+        return None
+    assert catalogue_file is not None or verdict != "ALLOW_BACKUP"
+    registry = registry_path(catalogue_file) if catalogue_file else Path(REGISTRY_FILE)
+    data = read_registry(registry)
+    if verdict == "ALLOW_RESUMED" and record is not None:
+        record_id = str(record["id"])
+        for stored in data["upgrades"]:
+            if stored.get("id") == record_id:
+                stored["resumed_at"] = _now()
+        how = "RESUMED"
+    else:
+        if not verdict.startswith("ALLOW"):
+            if os.environ.get(OVERRIDE_ENV) != "1":
+                raise _refuse(registry, data, verdict, now, catalogue_file or registry)
+            how = "OVERRIDDEN"
+            sys.stderr.write(
+                f"WARNING: {OVERRIDE_ENV}=1: the shared job catalogue is being upgraded "
+                f"WITHOUT a verified backup (refusal it overrides: {verdict}). Recorded in "
+                f"{registry}.\n"
+            )
+        else:
+            how = "EMPTY" if verdict == "ALLOW_EMPTY" else "BACKUP"
+        record_id = f"upgrade-{_now()}-{len(data['upgrades']) + 1}"
+        changing = _changing(pending)
+        data["upgrades"].append(
+            {
+                "id": record_id,
+                "how": how,
+                "overrides": None if how != "OVERRIDDEN" else verdict,
+                "catalogue_id": now.catalogue_id,
+                "from_schema": now.schema,
+                "from_ledger": now.ledger,
+                "planned": [m.version for m in pending],
+                "changes": [m.version for m in changing],
+                "archive": (record or {}).get("archive"),
+                "archive_sha256": (record or {}).get("sha256"),
+                "started_at": _now(),
+                "finished_at": None,
+            }
+        )
+    try:
+        _write_registry(registry, data)
+    except OSError as exc:
+        # An upgrade that cannot be recorded cannot be resumed or audited.
+        if how == "EMPTY":
+            return None
+        raise CatalogueUpgradeRefused(
+            "AUDIT_UNWRITABLE", _sentence("AUDIT_UNWRITABLE", now, registry, str(exc))
+        ) from exc
+    return Authorisation(how=how, record_id=record_id, registry=registry)
+
+
+def finish(authorisation: Authorisation | None) -> None:
+    """Mark the recorded upgrade finished, after its last statement."""
+    if authorisation is None:
+        return
+    data = read_registry(authorisation.registry)
+    for record in data["upgrades"]:
+        if record.get("id") == authorisation.record_id:
+            record["finished_at"] = _now()
+    # Finished is a convenience: an unfinished record only allows a resume.
+    with contextlib.suppress(OSError):
+        _write_registry(authorisation.registry, data)
