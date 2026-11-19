@@ -6,7 +6,7 @@ edit, a skill edit, a collection or an ordinary opening.
 | Copy | Made by | When | Size | Kept |
 |---|---|---|---|---|
 | `<file>.backup` beside a settings file | saving a setting | each save that changes the file | a few kilobytes | one generation, overwritten; not made again if nothing changed |
-| `data/backups/auto/*.zip` | the app | only before an upgrade changes a profile that holds data, once per schema step | the profile database (compressed) | newest 3 per profile; older ones are pruned toward 2 GiB, but never the newest verified copy of a profile |
+| `data/backups/auto/*.zip` | the app | before an upgrade changes a profile that holds data, once per schema step, when the profile is opened by switching to it inside the app; not for the profile the launcher opens first in this version (see below) | the profile database (compressed) | newest 3 per profile; older ones are pruned toward 2 GiB, but never the newest verified copy of a profile |
 | `C:\Users\<you>\CareerAgent-recovery-20261009` | the full reset of 2026-10-09 (an operator procedure) | once, outside the installation | the whole `data/` and `config/`, with a sha256 per file | until you delete it; the app never reads, lists or prunes it |
 | `backups/career-agent-*.zip` | you, with `career-agent backup` | when you ask | profile, or `--catalogue` | until you delete it |
 | `resume_helper_backups/*.zip` | moving the retired Resume helper's files | once, verified first | small | until you delete it |
@@ -14,6 +14,16 @@ edit, a skill edit, a collection or an ordinary opening.
 | `data/backups/pre-*.zip` and similar | an operator procedure around a code upgrade, NOT the app | by hand | up to the whole catalogue | the app never lists, prunes or deletes them |
 
 ## The automatic backup
+
+**What it covers in this version.** The copy is made by the profile host when
+it opens a profile with migrations pending: switching to a profile in the app.
+The launcher (the Windows shortcut, `scripts/launch.py`) brings the profile it
+opens first up to date before that check, and `career-agent migrate` and the
+other commands that migrate before working do the same, so those upgrades are
+not copied. The shared job catalogue is never copied automatically, although
+an upgrade can change it too. Before updating, make your own profile and
+catalogue backups and keep the old folder
+([INSTALL.md](INSTALL.md#updating-to-a-new-version)).
 
 - The profile database and its private settings. A credential file (`.env`) is
   never included. The shared job catalogue is public, re-collectable data and is

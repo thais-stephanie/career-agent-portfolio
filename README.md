@@ -204,7 +204,12 @@ score at all.
 ## Job sources
 
 Career Agent has **27 integrated job sources** across global, U.S., European,
-LATAM and Brazilian markets.
+LATAM and Brazilian markets. One of them, Jooble, shows as quota exhausted in
+this version and is not refreshed from the app; two more, Remote OK and Get on
+Board, run only when you start them. Career Agent also contains adapters that
+are not counted here: one switched off (Torre), one experimental and off by
+default (LinkedIn via JobSpy), and BambooHR, limited to a few employers whose
+own careers page was checked first.
 
 | Coverage | Integrated sources |
 |---|---|
@@ -346,7 +351,7 @@ continuous integration: the gate runs on the maintainer's Windows computer.
 - Source availability changes, and some sources return only recent windows or
   metadata. Gupy moved its public feed in 2026-10 and Career Agent follows the
   new address; a future move shows as a failed refresh. Jooble's shipped key
-  has no requests left: it shows as quota exhausted until you add your own. A posting that does not say where it hires stays unresolved.
+  has no requests left, so it shows as quota exhausted in this version. A posting that does not say where it hires stays unresolved.
 - Career Agent's interface is in English and Brazilian Portuguese.
 - The local model reading takes minutes on a laptop processor.
 - PDF export needs Microsoft Edge or Chrome on the computer.

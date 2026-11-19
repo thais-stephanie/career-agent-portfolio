@@ -1,21 +1,162 @@
-# Unreleased (release hardening, 2026-10-16)
+# Unreleased (proposed for v0.2.0-beta.4, not released)
 
-- **Salary.** Amounts with no stated period are read with an inferred period
-  only from their size, and the card says it was inferred; a monthly LATAM
-  amount is no longer read as yearly. Scores are recalculated.
-- **Gupy** follows its feed's new address; a changed response is an error,
-  never "0 jobs".
-- **Pinpoint** is the 27th integrated source, for employers whose own board
-  answered with real postings.
+Career Agent 0.2.0b4. It replaces v0.2.0-beta.3. To update, extract it into a
+new folder and copy the old folder's `data`, `config\*.local.yaml` and `.env`
+into it ([how](docs/INSTALL.md#updating-to-a-new-version)), then press
+**Recalculate search fit** once when the notice asks.
+
+## Before you update: what to expect
+
+- **Make your own backup first.** The documented update keeps your old
+  folder untouched, and that folder is your copy until you delete it. Make a
+  profile backup and a catalogue backup as well
+  ([how](docs/INSTALL.md#updating-to-a-new-version)). Career Agent can also
+  copy a profile by itself before an upgrade changes it, and refuses the
+  upgrade when that copy cannot be made and verified. In this version that
+  copy is made when you switch to a profile inside the app, not for the
+  profile the launcher opens first, and never for the shared job catalogue
+  ([BACKUPS.md](docs/BACKUPS.md)).
+  [OWNER: if the launcher fix (decision D1) ships, replace the last sentence
+  with: "It is made for every profile that holds data, the first time this
+  version opens it; the shared job catalogue is not copied."]
+- **Your data moves from schema 49 to 63** in fourteen steps. Thirteen only
+  add tables, columns or indexes; one rebuilds a table that this same
+  version introduces. Jobs, profiles,
+  applications, evidence and resumes stay.
+- **Every score is read again once.** This version reads postings with new
+  readers (eligibility declarations, places, pay, contract type, optional
+  preferences), so every score made by beta.3 is shown as made by an earlier
+  version until you press **Recalculate search fit**. Nothing starts on its
+  own. The list keeps the older scores while it runs, and a stopped run
+  continues where it stopped. Measured full re-reads of a large real corpus
+  took 17 to 25 ms per posting; expect roughly an hour for 150,000 postings.
+- **Some postings move from "eligible" to "waiting for your answer".** A
+  posting that states a requirement you have not answered (work authorization
+  in a country, no visa sponsorship, a contractor engagement) now asks you
+  first. Answer the questions under Profile, Where, and the next
+  recalculation reads them.
+
+## New
+
+- **Where you can work, in four plain facts.** The profile asks separately
+  where you live, how you want to work, which markets to look at first and
+  where you know you can be employed. Each answer has one job: the markets
+  you want guide discovery only, and nothing is inferred from where you live
+  alone. "I don't know" is an answer, and the jobs that need it stay "Left
+  to confirm" (ADR-0032, ADR-0034).
+- **EU, Europe and EMEA are three different scopes.** "Remote - EU" no longer
+  admits someone in the United Kingdom, nor "Europe" someone in Nigeria, and
+  the filters can search each one apart (ADR-0033).
+- **Deep reading (optional, per profile).** Beside the local score, a deeper
+  reading of each posting by the provider you choose by name: your own
+  Claude Code or Codex subscription, or DeepSeek with your API key inside a
+  budget you approve. Nothing is sent until you confirm a preview, computed
+  on this computer, that names the provider and model, the postings, your
+  search phrases and an example of the evidence that would go with them.
+  Your confirmed evidence is sent only if you allow it for that provider;
+  links, contacts, years and your name are taken out of it, but an employer
+  or client you named in your own wording is not. The reading gives three answers (how central
+  your work is, what you have shown, what is left to confirm) and the
+  decision is still made by code. You can show, filter, sort and export by it
+  (ADR-0035, ADR-0039). [OWNER: confirm it ships enabled as an option.]
+- **Is the ad still online?** Find jobs can check, on request, whether up to
+  200 adverts are still published. A removed advert leaves the default search
+  only; it stays in saved jobs, applications and resumes, and its score does
+  not change. LinkedIn is never asked ([AVAILABILITY.md](docs/AVAILABILITY.md)).
+- **Keep my jobs up to date (optional, off by default).** When the app opens,
+  overdue job sites are updated in the background within a 10-minute budget,
+  at most once every 6 hours ([AUTO_UPDATE.md](docs/AUTO_UPDATE.md)).
+- **Resumes.** Rewrites that move who did the work, how often or with what
+  result are refused; lines not supported as worded are reviewed before an
+  export; each profile chooses whether it may use an external AI provider at
+  all; a tailored export keeps to two pages; a version gets a summary built
+  from confirmed evidence, including academic or independent projects; the
+  structure adapts to what each person's evidence holds. Resume Tailor is
+  back in the sidebar with Start, Make a resume, My resumes, My experience and
+  Tips.
+- **Home lists the real pending work**: outdated scores, open right-to-work
+  questions and job sites that need attention, as one quiet list, and stays
+  usable while a source refresh runs.
+- **Two new job-site families.** Pinpoint (the 27th integrated source), and
+  BambooHR for a short list of employers whose own careers page was checked
+  first (two at release). BambooHR is not counted among the integrated
+  sources: its permission is a judgement recorded in the source catalogue,
+  and it can be withdrawn. [OWNER: decision O3; this wording is option A.]
+- **For scripts and scheduled tasks**: `career-agent rescore --no-migrate`
+  refuses pending migrations and holds the maintenance lock;
+  `career-agent export-jobs --out FILE` writes the Jobs list exactly as the
+  screen shows it, read-only, versioned (schema 2) and tied to one local
+  profile ([UNATTENDED.md](docs/UNATTENDED.md)).
+
+## Changed
+
+- **Optional preferences only add.** "Work you want" and "Tools and methods"
+  can raise a posting and can no longer lower one (ADR-0036).
+- **The list is ordered by the deep reading when there is one.** Current
+  readings come first, by level, then out-of-date ones, then postings not
+  read yet, in Search Fit order. If you never use Deep reading, the order is
+  the same as before. If only some postings have a reading, a posting read
+  as low comes before one not read yet. A dated posting its source still
+  listed within 7 days counts as fresh and says "still listed". Postings with
+  fewer than 200 characters of text are shown apart as leads, "fit not
+  assessed", instead of as weak matches (ADR-0039).
+  [OWNER: decision O2, see 02-adr-0039-briefing-decisao.md.]
+- **Pay.** A salary figure is read whole, with its currency and period taken
+  only from its own text; a period inferred from the amount is labelled
+  "read as"; a monthly LATAM amount is no longer read as yearly; Salary sorts
+  comparable pay in one currency and puts the rest last.
+- **Contract type** is filed alike on the card, the table and the filter, and
+  a score made before it was read says "not read yet".
+- **Job detail** opens on compact Pay, Job type, Where and Level tiles.
 - **Source rows** say what the last refresh did in one vocabulary (new jobs,
   no new jobs, only duplicates, partial failure, failed, quota exhausted,
-  planned, disabled).
-- **Employer career pages** that link an Ashby, Greenhouse, Lever, Workable,
-  Teamtailor, Recruitee, Rippling or Pinpoint board are recognised.
-- **Eligibility.** An aggregator's "Anywhere" beside an advert headed
-  "Remote - North America" is "to confirm", no longer eligible.
-- **Duplicates.** An aggregator's row folds into the employer's own posting
-  once both are held; the aggregator stays recorded as a sighting.
+  planned, disabled). Employer career pages that link an Ashby, Greenhouse,
+  Lever, Workable, Teamtailor, Recruitee, Rippling or Pinpoint board are
+  recognised.
+- **Faster screens.** Home reads the job list only where it is shown and
+  derives deep levels only for what it shows; Sources reads its facts in one
+  pass; the outdated count answers from two covering indexes; Resume Tailor's
+  two lists opened together went from 10.3 to 11.8 s to 4.9 to 5.9 s on a
+  large real installation.
+
+## Fixed
+
+- A contractor posting's location is no longer read as the client's country,
+  and where the work is decides authorization, not the company's country.
+- An explicit US-only limit refuses a remote role; a region label in a remote
+  posting's location refuses nobody; nothing opens what the employer's
+  published location leaves out; an aggregator's generic "Anywhere" never
+  passes an advert headed for another place.
+- U.S. clearance and export-control statements are a requirement to confirm.
+- Gupy is read at its feed's new address; a changed response is an error,
+  never "0 jobs".
+- Boards that disappeared no longer hold their whole family back, and are
+  retired from the refresh plan on their own clock without closing any job.
+- An aggregator's own row folds into the employer's posting it names.
+- The recalculation notice follows a run to its real end, says when it
+  failed or was interrupted, and never starts a second watcher.
+- Opening a job whose score answers older preferences works.
+- Every new profile gets the guided setup; People on this computer lists
+  everyone; narrow text columns and the Settings overflow are gone.
+
+## Privacy and safety
+
+- Deep reading and the ad check are optional and start only when you start
+  them; what each sends is in [PRIVACY.md](docs/PRIVACY.md).
+- When Career Agent makes its own safety copy before an upgrade, a copy that
+  fails stops that upgrade, and the 2 GiB limit never drops the last valid
+  copy of a profile. The shared job catalogue is never copied automatically.
+- Examples and fixtures are fully synthetic.
+
+## Known limits
+
+- Tested on Windows 11 only. macOS and Linux are not part of the release gate.
+- [FILL FROM THE RELEASE GATE: suite counts, skipped tests and the known
+  intermittent browser test, measured on the gated commit.]
+- The first opening of a large list still derives every deep level once
+  (about 4 to 6 s warm). The cold start after a reboot has not been measured.
+- Workable postings are not closed automatically; presence is only observed,
+  off by default.
 
 # v0.2.0-beta.3
 
