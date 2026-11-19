@@ -1,0 +1,131 @@
+"""The upgrade the launcher performs is backed up before it migrates.
+
+Synthetic: an installation built in a temporary folder at schema 61 (without
+0062 and 0063), opened through `scripts/launch.py` exactly as the Windows
+shortcut opens it, with the server's bind replaced by a refusal so `main()`
+returns after the profile was opened. No real database, no network.
+"""
+
+from __future__ import annotations
+
+import importlib.util
+import shutil
+import sqlite3
+import sys
+from pathlib import Path
+
+import pytest
+from tests.support import committed_config_dir
+
+from career_agent.config.search_config import load_search_config
+from career_agent.runtime import RuntimeMode, stamp_identity
+from career_agent.runtime.profiles import ensure_registry, load_registry
+from career_agent.storage import auto_backup
+from career_agent.storage.db import MIGRATIONS_DIR, applied_ledger, connect, migrate, transaction
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+DEMO_FILE = REPO_ROOT / "evaluation" / "demo" / "demo_postings.yaml"
+BEFORE = 61
+
+
+def _launch_module():
+    spec = importlib.util.spec_from_file_location(
+        "launch_under_test", REPO_ROOT / "scripts" / "launch.py"
+    )
+    module = importlib.util.module_from_spec(spec)
+    assert spec.loader is not None
+    spec.loader.exec_module(module)
+    return module
+
+
+def _schema(path: Path) -> int:
+    conn = connect(path)
+    try:
+        return max(applied_ledger(conn))
+    finally:
+        conn.close()
+
+
+@pytest.fixture(params=["single", "split"])
+def old_install(tmp_path: Path, request: pytest.FixtureRequest) -> Path:
+    root = tmp_path / "install"
+    older = tmp_path / "migrations-before"
+    older.mkdir()
+    for f in MIGRATIONS_DIR.glob("*.sql"):
+        if int(f.name[:4]) <= BEFORE:
+            shutil.copy2(f, older / f.name)
+    config = root / "config"
+    shutil.copytree(committed_config_dir(), config, ignore=shutil.ignore_patterns("*.local.*"))
+    shutil.copyfile(config / "search.worked-example.yaml", config / "search.local.yaml")
+    db = root / "data" / "personal.db"
+    db.parent.mkdir(parents=True)
+    conn = connect(db)
+    try:
+        migrate(conn, older if request.param == "single" else MIGRATIONS_DIR)
+        with transaction(conn):
+            stamp_identity(conn, RuntimeMode.PERSONAL, "original")
+        from career_agent.pipeline.demo_seed import seed_demo
+
+        search, _ = load_search_config(config)
+        seed_demo(conn, search, source=DEMO_FILE)
+    finally:
+        conn.close()
+    if request.param == "split":
+        from career_agent.storage import catalogue_split
+
+        profile, shared, _ = catalogue_split.build(db, tmp_path / "staging")
+        catalogue_split.install(db, profile, shared)
+        # 0062 and 0063 are one CREATE INDEX each: dropping the index and its
+        # ledger row puts both files back at schema 61 exactly.
+        for path in (db, root / "data" / "shared" / "catalogue.db"):
+            raw = sqlite3.connect(path)
+            raw.execute("DROP INDEX IF EXISTS idx_job_input_revision_cover")
+            raw.execute("DROP INDEX IF EXISTS idx_job_score_revision_cover")
+            raw.execute("DELETE FROM schema_migration WHERE version > ?", (BEFORE,))
+            raw.commit()
+            raw.close()
+    ensure_registry(root)
+    return root
+
+
+def test_the_launcher_backs_a_profile_up_before_it_migrates_it(
+    old_install: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    profile = load_registry(old_install).current
+    db = old_install / profile.db
+    assert _schema(db) == BEFORE
+
+    launch = _launch_module()
+    monkeypatch.setattr(launch, "ROOT", old_install)
+    monkeypatch.chdir(old_install)
+
+    def port_taken(api):  # noqa: ANN001, ANN202 - the launcher's own refusal path
+        raise OSError("port in use (test)")
+
+    monkeypatch.setattr("career_agent.web.server.build_server", port_taken)
+    monkeypatch.setattr(sys, "argv", ["launch.py", "--no-open", "--port", "8999"])
+
+    assert launch.main() == 2  # opened the profile, then refused to bind
+
+    shown = auto_backup.listing(old_install / "data")
+    assert shown["count"] == 1, "the launcher's upgrade was not backed up"
+    entry = shown["entries"][0]
+    assert entry["verified"] and entry["profile_id"] == profile.id
+    assert entry["schema_before"] == BEFORE
+    assert _schema(db) > BEFORE, "the profile was not upgraded after its copy"
+
+
+def test_an_ordinary_launch_copies_nothing(
+    old_install: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    launch = _launch_module()
+    monkeypatch.setattr(launch, "ROOT", old_install)
+    monkeypatch.chdir(old_install)
+    monkeypatch.setattr(
+        "career_agent.web.server.build_server",
+        lambda api: (_ for _ in ()).throw(OSError("port in use (test)")),
+    )
+    monkeypatch.setattr(sys, "argv", ["launch.py", "--no-open", "--port", "8999"])
+    assert launch.main() == 2
+    assert launch.main() == 2  # second opening: nothing pending
+    assert auto_backup.listing(old_install / "data")["count"] == 1

@@ -95,21 +95,28 @@ def main() -> int:
     # new code on an old schema: migrations only ever reached a database
     # through CLI commands, and a feature's tables could simply be missing.
     # Migrations are additive and recorded, so this is a no-op when current.
-    from career_agent.storage.db import connect, migrate
+    #
+    # A local profile is NOT migrated here: `ProfileHost.open` below makes the
+    # verified safety copy first (storage/auto_backup.py) and then migrates and
+    # syncs the registry itself. Migrating it here first left nothing pending
+    # by the time that check ran, so the upgrade the launcher performs, the
+    # one every update goes through, was never backed up.
+    if profile is None:
+        from career_agent.storage.db import connect, migrate
 
-    connection = connect(db)
-    try:
-        migrate(connection)
-        if not args.demo:
-            # The employer boards the product ships with. Additive only: a
-            # board already here is never touched. Without this, a personal
-            # database never held an ATS board and every board family read
-            # "Never run" for ever.
-            from career_agent.config.registry import sync_registry_quietly
+        connection = connect(db)
+        try:
+            migrate(connection)
+            if not args.demo:
+                # The employer boards the product ships with. Additive only: a
+                # board already here is never touched. Without this, a personal
+                # database never held an ATS board and every board family read
+                # "Never run" for ever.
+                from career_agent.config.registry import sync_registry_quietly
 
-            sync_registry_quietly(connection, config)
-    finally:
-        connection.close()
+                sync_registry_quietly(connection, config)
+        finally:
+            connection.close()
     if args.check:
         print(f"Setup complete: {mode}. Career Agent is installed. No AI was called.")
         return 0
