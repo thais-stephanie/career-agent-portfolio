@@ -33,6 +33,7 @@ import re
 import shutil
 import sqlite3
 import subprocess
+import sys
 import tempfile
 import time
 import unicodedata
@@ -125,7 +126,9 @@ def filename(doc: ResumeDocument, fmt: str) -> str:
 def find_browser() -> tuple[str, str] | None:
     """(path, engine) of Microsoft Edge, or Chrome when Edge is absent."""
     found: list[tuple[str, str]] = []
-    if os.name == "nt":
+    # `sys.platform` rather than `os.name`: identical on CPython, and the form
+    # mypy narrows, so `winreg` type-checks on every platform the gate runs on.
+    if sys.platform == "win32":
         import winreg
 
         for exe, engine in (("msedge.exe", "msedge"), ("chrome.exe", "chrome")):
