@@ -473,7 +473,7 @@ def test_an_upgrade_makes_one_verified_backup_and_an_ordinary_opening_none(
         # An upgrade about to change a profile that holds data.
         monkeypatch.setattr(
             "career_agent.storage.db.pending_migrations",
-            lambda c: [types.SimpleNamespace(version=9999)],
+            lambda c: [types.SimpleNamespace(version=9999, scope="profile")],
         )
         host._backup_before_upgrade(conn, profile, db, config_dir)
         host._backup_before_upgrade(conn, profile, db, config_dir)
@@ -497,7 +497,7 @@ def test_without_a_safety_copy_the_upgrade_does_not_happen(
     monkeypatch.setattr("career_agent.storage.db.migrate", lambda conn: migrated.append(1))
     monkeypatch.setattr(
         "career_agent.storage.db.pending_migrations",
-        lambda c: [types.SimpleNamespace(version=9999)],
+        lambda c: [types.SimpleNamespace(version=9999, scope="profile")],
     )
 
     def full_disk(**_kwargs):

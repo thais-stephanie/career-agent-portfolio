@@ -48,12 +48,25 @@ def _schema(path: Path) -> int:
 
 @pytest.fixture(params=["single", "split"])
 def old_install(tmp_path: Path, request: pytest.FixtureRequest) -> Path:
+    return build_old_install(tmp_path, request.param)
+
+
+def migrations_up_to(tmp_path: Path, last: int) -> Path:
+    """A migrations folder holding this build's files up to `last`."""
+    older = tmp_path / f"migrations-to-{last}"
+    if not older.exists():
+        older.mkdir(parents=True)
+        for f in MIGRATIONS_DIR.glob("*.sql"):
+            if int(f.name[:4]) <= last:
+                shutil.copy2(f, older / f.name)
+    return older
+
+
+def build_old_install(tmp_path: Path, shape: str, before: int = BEFORE) -> Path:
+    """A synthetic installation at schema `before`, as an older build left it:
+    `single` (postings in the profile) or `split` (a shared catalogue)."""
     root = tmp_path / "install"
-    older = tmp_path / "migrations-before"
-    older.mkdir()
-    for f in MIGRATIONS_DIR.glob("*.sql"):
-        if int(f.name[:4]) <= BEFORE:
-            shutil.copy2(f, older / f.name)
+    older = migrations_up_to(tmp_path, before)
     config = root / "config"
     shutil.copytree(committed_config_dir(), config, ignore=shutil.ignore_patterns("*.local.*"))
     shutil.copyfile(config / "search.worked-example.yaml", config / "search.local.yaml")
@@ -61,7 +74,7 @@ def old_install(tmp_path: Path, request: pytest.FixtureRequest) -> Path:
     db.parent.mkdir(parents=True)
     conn = connect(db)
     try:
-        migrate(conn, older if request.param == "single" else MIGRATIONS_DIR)
+        migrate(conn, older if shape == "single" else MIGRATIONS_DIR)
         with transaction(conn):
             stamp_identity(conn, RuntimeMode.PERSONAL, "original")
         from career_agent.pipeline.demo_seed import seed_demo
@@ -70,22 +83,49 @@ def old_install(tmp_path: Path, request: pytest.FixtureRequest) -> Path:
         seed_demo(conn, search, source=DEMO_FILE)
     finally:
         conn.close()
-    if request.param == "split":
+    if shape == "split":
         from career_agent.storage import catalogue_split
 
         profile, shared, _ = catalogue_split.build(db, tmp_path / "staging")
         catalogue_split.install(db, profile, shared)
         # 0062 and 0063 are one CREATE INDEX each: dropping the index and its
-        # ledger row puts both files back at schema 61 exactly.
+        # ledger row puts both files back at schema 61 exactly. 0061 adds one
+        # table (workable presence) and nothing reads it here, so dropping it
+        # with its row puts them back at 60.
+        assert before >= 60, "the split fixture can only rewind to 60"
         for path in (db, root / "data" / "shared" / "catalogue.db"):
             raw = sqlite3.connect(path)
-            raw.execute("DROP INDEX IF EXISTS idx_job_input_revision_cover")
-            raw.execute("DROP INDEX IF EXISTS idx_job_score_revision_cover")
-            raw.execute("DELETE FROM schema_migration WHERE version > ?", (BEFORE,))
+            if before < 63:
+                raw.execute("DROP INDEX IF EXISTS idx_job_score_revision_cover")
+            if before < 62:
+                raw.execute("DROP INDEX IF EXISTS idx_job_input_revision_cover")
+            if before < 61:
+                for name in (
+                    "workable_audit_sample",
+                    "workable_shadow_event",
+                    "workable_presence",
+                    "workable_feed_read",
+                ):
+                    raw.execute(f"DROP TABLE IF EXISTS {name}")
+            raw.execute("DELETE FROM schema_migration WHERE version > ?", (before,))
             raw.commit()
             raw.close()
     ensure_registry(root)
     return root
+
+
+def protect_catalogue(root: Path) -> None:
+    """The required catalogue backup (storage/catalogue_gate.py), made the way
+    the update instructions make it, when the installation has a catalogue."""
+    from career_agent.storage.backup import create_catalogue_backup
+
+    shared = root / "data" / "shared" / "catalogue.db"
+    if shared.exists():
+        create_catalogue_backup(
+            catalogue=shared,
+            destination=root / "backups" / "career-agent-catalogue-test.zip",
+            staging=root.parent / "catalogue-staging",
+        )
 
 
 def test_the_launcher_backs_a_profile_up_before_it_migrates_it(
@@ -95,6 +135,7 @@ def test_the_launcher_backs_a_profile_up_before_it_migrates_it(
     db = old_install / profile.db
     assert _schema(db) == BEFORE
 
+    protect_catalogue(old_install)
     launch = _launch_module()
     monkeypatch.setattr(launch, "ROOT", old_install)
     monkeypatch.chdir(old_install)
@@ -118,6 +159,7 @@ def test_the_launcher_backs_a_profile_up_before_it_migrates_it(
 def test_an_ordinary_launch_copies_nothing(
     old_install: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    protect_catalogue(old_install)
     launch = _launch_module()
     monkeypatch.setattr(launch, "ROOT", old_install)
     monkeypatch.chdir(old_install)
@@ -140,6 +182,7 @@ def test_a_launch_whose_copy_fails_changes_nothing(
     db = old_install / profile.db
     shared = old_install / "data" / "shared" / "catalogue.db"
     catalogue_before = _schema(shared) if shared.exists() else None
+    protect_catalogue(old_install)
 
     launch = _launch_module()
     monkeypatch.setattr(launch, "ROOT", old_install)
