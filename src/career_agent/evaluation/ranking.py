@@ -323,7 +323,9 @@ def order(items: list[Shown], policy: str, served: dict[str, int] | None = None)
     if policy == "deep_current":
 
         def key(s: Shown) -> tuple:
-            tier = 2 if s.deep_level is None else (1 if s.deep_stale else 0)
+            if s.deep_level is None:
+                return (2, len(rank), -s.score, s.job_id)
+            tier = 1 if s.deep_stale else 0
             return (tier, rank.get(s.deep_level, len(rank)), -s.score, s.job_id)
 
         return sorted(items, key=key)
@@ -348,8 +350,9 @@ def order(items: list[Shown], policy: str, served: dict[str, int] | None = None)
             out.append(source.pop(0))
         return out
     if policy == "served_history":
-        known = [s for s in items if served and s.job_id in served]
-        return sorted(known, key=lambda s: (served[s.job_id], s.job_id))
+        history = served or {}
+        known = [s for s in items if s.job_id in history]
+        return sorted(known, key=lambda s: (history[s.job_id], s.job_id))
     raise ValueError(f"unknown policy: {policy!r}")
 
 

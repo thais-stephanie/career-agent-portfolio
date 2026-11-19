@@ -250,7 +250,8 @@ def review_decisions_csv(rows: list[dict[str, Any]]) -> bytes:
         if key == "secondary_reasons":
             return "; ".join(REASON_WORDS.get(r, r) for r in row.get(key) or [])
         if key in worded:
-            return worded[key].get(row.get(key), row.get(key))
+            raw = row.get(key)
+            return worded[key].get(raw, raw) if isinstance(raw, str) else raw
         return row.get(key)
 
     return _csv(
