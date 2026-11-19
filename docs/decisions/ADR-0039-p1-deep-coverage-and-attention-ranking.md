@@ -5,6 +5,13 @@ or push without showing me first"). No migration. Changes no Search Fit rule,
 no intent, no `UNRESOLVED` handling and no deep reading contract
 (`deep-1+289dd2d70ddc`, `assess-9` unchanged).
 
+Owner decision on point 3, 2026-11-19 (option C of the beta.4 decision
+brief): **Search Fit stays the default order; the deep reading's order is an
+explicit choice.** Points 1, 2, 4 and 5 (still listed, the pool read first,
+the relation apart from the level, leads apart) stand. Implemented on a
+release-candidate branch only, with tests. This ADR is **not** marked
+Accepted until that branch is reviewed; see "Amendment: option C" at the end.
+
 ## Context
 
 The 2026-10-21 audit, the P0 measurement (ADR-0038), the E2 recall panel and
@@ -122,3 +129,25 @@ the X1 blind evaluation (`out/architecture-audit-20261021/`) found:
   - how leads are ordered;
   - a relation-aware tier once coverage is complete;
   - readable MAYBEs the reading calls neighbour.
+
+## Amendment: option C (owner decision, 2026-11-19)
+
+Point 3 is changed, the rest is not.
+
+- `sort=score` (Search Fit) is the default for the Jobs list, for the
+  sections of the Home and digest pages and for `export-jobs`. One constant,
+  `storage.mvp_repo.DEFAULT_LIST_SORT`, holds it, so the four cannot
+  disagree.
+- `sort=deep` stays: in the sort menu ("Deep reading first"), as the Deep
+  reading column's sort in the table, and in the API. Asked for, it orders
+  exactly as point 3 describes.
+- The lane (shortlist apart from leads), the still-listed rule and the
+  relation are unchanged and do not depend on the sort.
+- Why: with partial coverage, the deep order puts a current Low or Other
+  work reading above an unread posting Search Fit scores STRONG (the
+  consequence recorded above). The owner chose not to make that the order a
+  new user gets without asking.
+- Tests: `tests/integration/test_deep_in_find_jobs.py`
+  (`test_the_list_defaults_to_search_fit_and_offers_the_deep_order`,
+  `test_home_and_the_digest_follow_the_lists_default_order`) and
+  `tests/integration/test_jobs_export.py`.

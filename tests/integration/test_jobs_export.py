@@ -20,6 +20,7 @@ from career_agent import jobs_export
 from career_agent.cli import app
 from career_agent.jobs_export import EXCLUDED_FIELDS, ExportRefused, export_jobs
 from career_agent.runtime.maintenance_lock import maintenance_lock
+from career_agent.storage.mvp_repo import DEFAULT_LIST_SORT
 
 runner = CliRunner()
 #: Makes the newest migration pending again, on a synthetic database.
@@ -59,7 +60,10 @@ def test_export_items_are_the_api_cards_without_private_fields(profile, tmp_path
     summary = export_jobs(_db(profile), _config(profile), out, page_size=5)
     data = _read(out)
     screen = profile.handle_api(
-        "GET", "/api/jobs", {"lane": ["shortlist"], "sort": ["deep"], "limit": ["500"]}, {}
+        "GET",
+        "/api/jobs",
+        {"lane": ["shortlist"], "sort": [DEFAULT_LIST_SORT], "limit": ["500"]},
+        {},
     )
     assert data["format"] == "career-agent-jobs-export" and data["schema_version"] == 2
     assert data["database"]["profile_id"] is None  # no registry: an unprofiled install
@@ -75,6 +79,8 @@ def test_export_items_are_the_api_cards_without_private_fields(profile, tmp_path
     assert completeness["default_list_total"] == screen["total"] == len(listed)
     assert summary["completeness"] == completeness
     assert data["scope"]["include_unresolved"] is False
+    # The order the Jobs list has when nobody chose one (ADR-0039, option C).
+    assert data["scope"]["sort"] == DEFAULT_LIST_SORT == "score"
 
 
 def test_tracked_jobs_are_exported_even_when_the_list_hides_them(profile, tmp_path: Path) -> None:

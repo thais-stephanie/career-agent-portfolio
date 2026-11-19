@@ -36,7 +36,7 @@ from career_agent.runtime.mode import RuntimeMode
 from career_agent.semantic import deep_assess
 from career_agent.semantic.deep_run import run_deep
 from career_agent.storage.db import connect, transaction
-from career_agent.storage.mvp_repo import JobFilter, ScoredJobQuery
+from career_agent.storage.mvp_repo import DEFAULT_LIST_SORT, JobFilter, ScoredJobQuery
 from career_agent.storage.records import CompanyRecord, SourceBoardRecord
 from career_agent.storage.repositories import CompanyRepo, SourceBoardRepo
 from career_agent.web import deep_api
@@ -397,7 +397,7 @@ def test_home_derives_only_the_readings_its_sections_admit(corpus, monkeypatch) 
     from career_agent.digest import sections
 
     filters = [
-        JobFilter(**{**s.job_filter.__dict__, "sort": "deep", "lane": "shortlist"})
+        JobFilter(**{**s.job_filter.__dict__, "sort": DEFAULT_LIST_SORT, "lane": "shortlist"})
         for s in sections(corpus.search_config(), show=5, last_reviewed_at="2000-01-01T00:00:00Z")
         if s.key in {"since_last_review", "recent", "best"}
     ]

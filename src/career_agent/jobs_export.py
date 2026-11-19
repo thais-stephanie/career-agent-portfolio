@@ -203,12 +203,13 @@ def export_jobs(
 ) -> dict[str, Any]:
     """Write the export to `out` and return its summary. Raises ExportRefused."""
     from career_agent import __version__, install_id
+    from career_agent.storage.mvp_repo import DEFAULT_LIST_SORT
 
     preflight(db_path)
     profile_id = profile_identity(db_path, config_dir)
     app = _app(db_path, config_dir)
     generated_at = now().isoformat(timespec="seconds")
-    base = {"lane": ["shortlist"], "sort": ["deep"], "narrowings": ["later"]}
+    base = {"lane": ["shortlist"], "sort": [DEFAULT_LIST_SORT], "narrowings": ["later"]}
     if include_unresolved:
         base["include_unresolved"] = ["true"]
     tracked = {"lane": ["all"], "narrowings": ["later"], "status": list(TRACKED_STATUSES)}
@@ -268,7 +269,7 @@ def export_jobs(
             },
             "scope": {
                 "lane": "shortlist",
-                "sort": "deep",
+                "sort": DEFAULT_LIST_SORT,
                 "include_unresolved": include_unresolved,
                 "tracked_statuses": list(TRACKED_STATUSES),
                 "excluded": [

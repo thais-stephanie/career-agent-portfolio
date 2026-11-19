@@ -2152,6 +2152,7 @@ class WorkspaceRoutes(_MixinBase):
         from dataclasses import replace as dc_replace
 
         from career_agent.digest import default_filter, sections
+        from career_agent.storage.mvp_repo import DEFAULT_LIST_SORT
         from career_agent.web import view_prefs
         from career_agent.web.presenter import job_card, utc_today
 
@@ -2164,9 +2165,9 @@ class WorkspaceRoutes(_MixinBase):
         # Two of the digest's sections, not a third list invented here.
         wanted = {"since_last_review", "recent", "best"}
         chosen = [
-            # The Jobs list's own order (ADR-0039): the deep reading's
-            # level, Search Fit breaking ties; the same lane.
-            (section, dc_replace(section.job_filter, sort="deep", lane="shortlist"))
+            # The Jobs list's own default order (ADR-0039, option C: Search
+            # Fit) and the same lane.
+            (section, dc_replace(section.job_filter, sort=DEFAULT_LIST_SORT, lane="shortlist"))
             for section in sections(config, show=show, last_reviewed_at=seen_at, age=age)
             if section.key in wanted
         ]
@@ -2251,7 +2252,7 @@ class WorkspaceRoutes(_MixinBase):
         from dataclasses import replace as dc_replace
 
         from career_agent.digest import default_filter, sections
-        from career_agent.storage.mvp_repo import MatchRepo, ScoredJobQuery
+        from career_agent.storage.mvp_repo import DEFAULT_LIST_SORT, MatchRepo, ScoredJobQuery
         from career_agent.storage.workspace_repo import (
             LAST_REVIEWED_AT,
             CandidateStateRepo,
@@ -2292,14 +2293,14 @@ class WorkspaceRoutes(_MixinBase):
             for section in sections(
                 config, days=DIGEST_DAYS, show=show, last_reviewed_at=seen_at, age=age
             ):
-                # The Jobs list's own order (ADR-0039): the deep reading's
-                # level, Search Fit breaking ties; the same lane.
+                # The Jobs list's own default order (ADR-0039, option C:
+                # Search Fit) and the same lane.
                 rows = repo.page(
                     config_id,
                     config_version,
                     dc_replace(
                         section.job_filter,
-                        sort="deep",
+                        sort=DEFAULT_LIST_SORT,
                         deep_levels=deep_levels,
                         lane="shortlist",
                     ),

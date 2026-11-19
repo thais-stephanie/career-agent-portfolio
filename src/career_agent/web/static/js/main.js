@@ -221,7 +221,7 @@ const drawer = createDrawer({
     query.delete('limit');
     return {
       lane: 'jobs_list',
-      sort: `${state.sort || 'deep'}:${state.direction || 'desc'}`,
+      sort: `${state.sort || 'score'}:${state.direction || 'desc'}`,
       rank: Number(lastResponse.offset || 0) + index + 1,
       query: query.toString().slice(0, 2000),
     };
@@ -1230,10 +1230,10 @@ function paint(state) {
         const current = store.get();
         if (current.sort !== column) store.set({ sort: column, direction: 'asc', offset: 0 });
         else if (current.direction === 'asc') store.set({ direction: 'desc', offset: 0 });
-        // The deep reading's order IS the default (ADR-0039), so that column
-        // alternates, and any other goes back to it.
-        else if (column === 'deep') store.set({ direction: 'asc', offset: 0 });
-        else store.set({ sort: 'deep', direction: 'desc', offset: 0 });
+        // Search Fit's order IS the default (ADR-0039, option C), so that
+        // column alternates, and any other goes back to it.
+        else if (column === 'score') store.set({ direction: 'asc', offset: 0 });
+        else store.set({ sort: 'score', direction: 'desc', offset: 0 });
       },
       onOpen: openJob,
       onStatus: changeStatus,

@@ -212,6 +212,13 @@ SORT_COLUMNS: dict[str, str] = {
 }
 SORT_KEYS: frozenset[str] = frozenset(SORT_COLUMNS)
 
+#: THE ORDER A LIST HAS WHEN NOBODY CHOSE ONE: the Jobs list, Home's lists,
+#: the digest the Today button shows and the export all read it, so they
+#: cannot disagree. Search Fit (`score`), the owner's decision on ADR-0039
+#: (option C, 2026-11-19): the deep reading stays a sort she can pick
+#: (`deep`, `_deep_order`), and the shortlist / leads lane is unchanged.
+DEFAULT_LIST_SORT = "score"
+
 #: Sort keys whose column lives on `job_application`, so the query has to join
 #: it even when no filter asked for it. Derived from the table above rather
 #: than listed, so a seventh key ordering by a candidate's own state cannot be

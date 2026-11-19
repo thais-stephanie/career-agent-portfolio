@@ -401,8 +401,9 @@ export const DEFAULTS = Object.freeze({
   // The shortlist, or the leads too short to read (ADR-0039). A lane, not a
   // filter: no chip, and clearing the filters leaves it alone.
   lane: 'shortlist',
-  // The deep reading orders the list (ADR-0039); Search Fit breaks ties.
-  sort: 'deep',
+  // Search Fit orders the list (ADR-0039, option C). The deep reading's
+  // order is in SORTS for whoever picks it; it is never the default.
+  sort: 'score',
   direction: 'desc',
   limit: 20,
   offset: 0,

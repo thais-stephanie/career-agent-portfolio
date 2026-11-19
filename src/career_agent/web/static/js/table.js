@@ -372,7 +372,7 @@ function head(columns, ctx) {
       // (ascending, then descending, then back to the list's own order).
       const arrow = isSorted ? (ctx.direction === 'asc' ? '\u25b4' : '\u25be') : '';
       const next = !isSorted ? 'asc'
-        : ctx.direction === 'asc' ? 'desc' : column.sort === 'deep' ? 'asc' : 'default';
+        : ctx.direction === 'asc' ? 'desc' : column.sort === 'score' ? 'asc' : 'default';
       const sortButton = button(columnLabel(column), () => ctx.onSort(column.sort), {
         className: `th__sort${isSorted ? ' is-sorted' : ''}`,
         ariaLabel: t(`table.sortNext.${next}`, { column: columnName(column) }),

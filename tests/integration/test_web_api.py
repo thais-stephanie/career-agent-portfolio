@@ -20,7 +20,7 @@ from tests.support import committed_config_dir
 from career_agent.config.search_config import load_search_config
 from career_agent.pipeline.demo_seed import seed_demo
 from career_agent.storage.db import connect, migrate
-from career_agent.storage.mvp_repo import SET_VALUED_FACETS
+from career_agent.storage.mvp_repo import DEFAULT_LIST_SORT, SET_VALUED_FACETS
 from career_agent.storage.search_index import is_current, rebuild
 from career_agent.web import view_prefs
 from career_agent.web.api import JobsApi
@@ -1040,10 +1040,10 @@ def test_every_accepted_parameter_is_actually_parsed(api: JobsApi) -> None:
     # So each name is checked to actually REACH the filter: parse it alone and
     # require the resulting JobFilter to differ from the default. A parameter
     # that is accepted and unread leaves the filter untouched and fails here.
-    # sort="deep": since P1 the list defaults to the deep order while storage
-    # keeps sort=score, and against the bare JobFilter() every parameter
-    # would "differ" through the sort alone.
-    default = JobFilter(sort="deep")
+    # The list's own default sort (ADR-0039, option C: Search Fit), named so
+    # that if the web default and the storage default ever part again no
+    # parameter can "differ" through the sort alone.
+    default = JobFilter(sort=DEFAULT_LIST_SORT)
     for name, value in sample.items():
         # `min_salary` is the one parameter that is INVALID on its own: nothing
         # in this system converts between currencies, so a bare figure would

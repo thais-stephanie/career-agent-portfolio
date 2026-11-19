@@ -1734,15 +1734,14 @@ const EN = {
   'daily.unscored': 'not scored',
   'daily.section.recent.title': 'New in the last {n} days',
   'daily.section.recent.lead': 'Filtered by the date the board published, ORDERED as the Jobs '
-    + 'list: the deep reading first, the match score breaking ties. Recency decides what is in '
-    + 'this section; it does not decide what is at the top of it.',
+    + 'list: best match first. Recency decides what is in this section; it does not decide what '
+    + 'is at the top of it.',
   'daily.section.since_last_review.title': 'Since you last looked',
   'daily.section.since_last_review.lead': 'Postings this machine first held after your last '
     + 'review. That is when WE noticed them, not when the employer wrote them -- the two are '
     + 'different facts and neither stands in for the other.',
   'daily.section.best.title': 'Best matches right now',
-  'daily.section.best.lead': 'In the same order as the Jobs list: the deep reading first, the '
-    + 'match score breaking ties.',
+  'daily.section.best.lead': 'In the same order as the Jobs list: best match first.',
   'daily.section.unresolved.title': 'Waiting on one answer',
   'daily.section.unresolved.lead': 'Jobs with a strong match whose eligibility nobody has resolved. One '
     + 'recruiter question each would settle them.',
@@ -7189,15 +7188,14 @@ const PT_BR = {
   'daily.unscored': 'sem nota',
   'daily.section.recent.title': 'Novas nos últimos {n} dias',
   'daily.section.recent.lead': 'Filtradas pela data em que o quadro publicou, ORDENADAS como a '
-    + 'lista de vagas: a leitura aprofundada primeiro, a nota de correspondência desempatando. A '
-    + 'recência decide o que está nesta seção; não decide o que fica no topo dela.',
+    + 'lista de vagas: melhor compatibilidade primeiro. A recência decide o que está nesta seção; '
+    + 'não decide o que fica no topo dela.',
   'daily.section.since_last_review.title': 'Desde a última vez que você olhou',
   'daily.section.since_last_review.lead': 'Vagas que esta máquina passou a ter depois da sua '
     + 'última revisão. Isso é quando NÓS as vimos, não quando o empregador as escreveu -- são '
     + 'fatos diferentes e nenhum substitui o outro.',
   'daily.section.best.title': 'Melhores correspondências agora',
-  'daily.section.best.lead': 'Na mesma ordem da lista de vagas: a leitura aprofundada primeiro, '
-    + 'a nota de correspondência desempatando.',
+  'daily.section.best.lead': 'Na mesma ordem da lista de vagas: melhor compatibilidade primeiro.',
   'daily.section.unresolved.title': 'Esperando uma resposta',
   'daily.section.unresolved.lead': 'Boas correspondências cuja elegibilidade ninguém resolveu. '
     + 'Uma pergunta ao recrutador resolveria cada uma.',

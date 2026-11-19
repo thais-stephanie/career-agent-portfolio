@@ -279,9 +279,37 @@ def test_the_relation_is_shown_beside_the_level_and_excludes_nothing(read, monke
     assert external(read, after["items"]) == external(read, before["items"])
 
 
-def test_the_list_defaults_to_the_deep_order(read) -> None:
+def test_the_list_defaults_to_search_fit_and_offers_the_deep_order(read) -> None:
+    """ADR-0039, option C (owner decision 2026-11-19): Search Fit is the order
+    nobody has to ask for; the deep reading's order is one she picks."""
     default = external(read, page(read, limit=60)["items"])
+    by_score = external(read, page(read, limit=60, sort="score")["items"])
     deep = external(read, page(read, limit=60, sort="deep")["items"])
-    assert default == deep
-    # Unread postings come after every read one, never mixed in as Low.
-    assert default.index("p-5") > max(default.index(k) for k in LEVELS)
+    assert default == by_score
+    # The fixture reads postings at levels that do NOT follow their scores, so
+    # the two orders differ and this test can tell which one is the default.
+    assert deep != by_score
+    # Asked for, the deep order is the one ADR-0039 describes: unread postings
+    # come after every read one, never mixed in as Low.
+    assert deep.index("p-5") > max(deep.index(k) for k in LEVELS)
+
+
+@pytest.mark.parametrize("route", ["/api/home", "/api/daily"])
+def test_home_and_the_digest_follow_the_lists_default_order(read, route) -> None:
+    """Home's lists and the digest the Today button shows follow the Jobs
+    list's default order, Search Fit (ADR-0039, option C), even when the deep
+    readings would order them differently. The lane stays the shortlist."""
+    answer = read.handle_api("GET", route, {}, {})
+    sections = {s["key"]: s["items"] for s in answer["sections"]}
+    assert sections, "the fixture must put postings on " + route
+    shown = 0
+    for items in sections.values():
+        scores = [i["match_score"] for i in items]
+        assert scores == sorted(scores, reverse=True), (route, external(read, items))
+        shown += len(items)
+    assert shown, "an empty section proves no order"
+    # And the readings, had they ordered it, would have put p-3 (99, but
+    # OTHER_WORK) below the STRONG readings: Search Fit puts it first.
+    best = external(read, sections["best"])
+    assert {"p-3", "p-2"} <= set(best), best
+    assert best.index("p-3") < best.index("p-2")

@@ -34,7 +34,7 @@ from career_agent.runtime import database_ref, read_identity
 from career_agent.runtime.fingerprint import runtime_fingerprint
 from career_agent.runtime.mode import indicator
 from career_agent.semantic.deep_assess import RECOMMENDATIONS
-from career_agent.storage.mvp_repo import NOT_STATED, ScoredJobQuery
+from career_agent.storage.mvp_repo import DEFAULT_LIST_SORT, NOT_STATED, ScoredJobQuery
 from career_agent.web import view_prefs
 from career_agent.web.caution import caution_signals
 from career_agent.web.presenter import job_card, job_detail, utc_today
@@ -3670,10 +3670,10 @@ class JobsApi(WorkspaceRoutes, LocalApp):
             deep_levels=deep_levels,
             deep_states=deep_states,
             lane=lane,
-            # THE DEEP READING ORDERS THE LIST BY DEFAULT (ADR-0039): the
-            # reading's level first, readings out of date next, unread last,
-            # Search Fit breaking ties. Search Fit is discovery, not the order.
-            sort=_single(query, "sort", "deep"),
+            # SEARCH FIT ORDERS THE LIST BY DEFAULT (ADR-0039, option C): the
+            # deep reading's order is a sort she picks (`sort=deep`), never
+            # the one she gets without asking.
+            sort=_single(query, "sort", DEFAULT_LIST_SORT),
             direction=_single(query, "direction", "desc"),
             sort_currency=self._sort_currency(query),
             limit=limit,

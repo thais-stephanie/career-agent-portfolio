@@ -36,7 +36,7 @@ from tests.integration.test_home_deep_levels_within import (
 from career_agent.semantic import deep_assess
 from career_agent.semantic.deep_run import DeepRepo, backfill_digests
 from career_agent.storage.db import connect, transaction
-from career_agent.storage.mvp_repo import JobFilter, ScoredJobQuery
+from career_agent.storage.mvp_repo import DEFAULT_LIST_SORT, JobFilter, ScoredJobQuery
 from career_agent.web import deep_api
 from career_agent.web.api import JobsApi
 from career_agent.web.server import ServerConfig
@@ -158,7 +158,7 @@ def home_filters(app):
     from career_agent.digest import sections
 
     return [
-        JobFilter(**{**s.job_filter.__dict__, "sort": "deep", "lane": "shortlist"})
+        JobFilter(**{**s.job_filter.__dict__, "sort": DEFAULT_LIST_SORT, "lane": "shortlist"})
         for s in sections(app.search_config(), show=5, last_reviewed_at="2000-01-01T00:00:00Z")
         if s.key in {"since_last_review", "recent", "best"}
     ]

@@ -45,7 +45,7 @@ The Jobs list, exactly as `GET /api/jobs` returns it, written to a versioned JSO
   2.7 s with a 3.9 MB peak (`test_large_export_streams_in_bounded_memory`).
 - **Private fields stay out**: the person's notes and the advert excerpt.
 
-Scope: the default list (`lane=shortlist`, deep order), plus every posting whose status
+Scope: the default list (`lane=shortlist`, Search Fit order), plus every posting whose status
 is `SHORTLISTED`, `TO_APPLY`, `APPLIED`, `INTERVIEW` or `OFFER` even when the list hides
 it. `--include-unresolved` adds postings that do not say where they hire; on a large
 database that population is slow to count, so it is off by default. A posting the person
