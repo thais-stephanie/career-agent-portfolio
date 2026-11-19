@@ -106,7 +106,13 @@ def test_process_crash_leaves_retryable_work(corpus, tmp_path, stage, exitcode):
     jid = ids["seed-0"]
     before = _snapshot(conn, config)
     conn.execute("UPDATE job SET title='Senior Integration Specialist' WHERE id=?", (jid,))
-    child, _, _ = _start(conn, stage)
+    # Keep both Events referenced until the child has exited. Under "spawn"
+    # on POSIX a SemLock is a named semaphore that the child reopens by name
+    # while unpickling its arguments; if the parent has already dropped the
+    # last reference, the name is unlinked and the child dies with
+    # FileNotFoundError before reaching the stage under test. Windows passes
+    # duplicated handles instead, which is why this only ever failed on Linux.
+    child, ready, release = _start(conn, stage)
     try:
         child.join(30)
         assert child.exitcode == exitcode
@@ -120,6 +126,7 @@ def test_process_crash_leaves_retryable_work(corpus, tmp_path, stage, exitcode):
         if child.is_alive():
             child.terminate()
         child.join(5)
+        del ready, release
 
 
 @pytest.mark.parametrize("limit", [0, 1, 2, 3, 4, 5])

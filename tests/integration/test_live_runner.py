@@ -965,8 +965,19 @@ def test_the_empty_default_database_names_itself_rather_than_the_job(
     )
 
     assert result.exit_code != 0
-    assert "holds 0 job(s)" in result.output
-    assert "data/m1d2/career.db" in result.output
+    # The refusal is printed inside a Rich error panel that wraps at the
+    # terminal width, so a long temporary path can push either phrase across a
+    # line break (it did on Linux at 80 columns). Compare without the panel's
+    # borders and without whitespace: the same words, in the same order.
+    squashed = _without_panel_wrapping(result.output)
+    assert "holds0job(s)" in squashed
+    assert "data/m1d2/career.db" in squashed
+
+
+def _without_panel_wrapping(output: str) -> str:
+    """The output with Rich box-drawing characters and all whitespace removed."""
+    borders = "\u2502\u2500\u256d\u256e\u2570\u256f"
+    return "".join(ch for ch in output if not ch.isspace() and ch not in borders)
 
 
 def test_a_job_id_that_is_not_in_the_database_is_named(db_path: Path, job_ids: list[str]) -> None:
