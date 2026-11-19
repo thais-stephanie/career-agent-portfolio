@@ -75,7 +75,8 @@ def main() -> int:
     db = ROOT / "data" / f"{mode}.db"
     if profile is not None:
         db = ROOT / profile.db
-    if not db.exists():
+    existed = db.exists()
+    if not existed:
         command = (
             ["seed-demo", "--db", str(db), "--config-dir", str(config)]
             if args.demo
@@ -101,7 +102,12 @@ def main() -> int:
     # syncs the registry itself. Migrating it here first left nothing pending
     # by the time that check ran, so the upgrade the launcher performs, the
     # one every update goes through, was never backed up.
-    if profile is None:
+    #
+    # `--check` never upgrades data that was already there either: it opens no
+    # profile host, so it could not copy first. It reports the installation
+    # and leaves the upgrade (and its copy) to the next real start.
+    upgrade_waits = args.check and existed and not args.demo
+    if profile is None and not upgrade_waits:
         from career_agent.storage.db import connect, migrate
 
         connection = connect(db)
@@ -119,6 +125,11 @@ def main() -> int:
             connection.close()
     if args.check:
         print(f"Setup complete: {mode}. Career Agent is installed. No AI was called.")
+        if upgrade_waits:
+            print(
+                "Your existing data was not changed. If this version needs to update it, "
+                "the next start makes a verified copy of the profile first."
+            )
         return 0
 
     from career_agent.runtime.profiles import ProfileError

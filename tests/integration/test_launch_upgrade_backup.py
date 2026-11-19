@@ -129,3 +129,48 @@ def test_an_ordinary_launch_copies_nothing(
     assert launch.main() == 2
     assert launch.main() == 2  # second opening: nothing pending
     assert auto_backup.listing(old_install / "data")["count"] == 1
+
+
+def test_a_launch_whose_copy_fails_changes_nothing(
+    old_install: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """No verified copy, no upgrade: the launcher says it could not start and
+    leaves the profile AND the shared catalogue at the schema they had."""
+    profile = load_registry(old_install).current
+    db = old_install / profile.db
+    shared = old_install / "data" / "shared" / "catalogue.db"
+    catalogue_before = _schema(shared) if shared.exists() else None
+
+    launch = _launch_module()
+    monkeypatch.setattr(launch, "ROOT", old_install)
+    monkeypatch.chdir(old_install)
+    monkeypatch.setattr(auto_backup, "_verified", lambda _archive, _staged: False)
+    monkeypatch.setattr(
+        "career_agent.web.server.build_server",
+        lambda api: pytest.fail("the server must not start without a verified copy"),
+    )
+    monkeypatch.setattr(sys, "argv", ["launch.py", "--no-open", "--port", "8999"])
+
+    assert launch.main() == 2
+    assert "could not start" in capsys.readouterr().out
+    assert _schema(db) == BEFORE, "the profile was upgraded without a verified copy"
+    if catalogue_before is not None:
+        assert _schema(shared) == catalogue_before, "the catalogue moved without the profile"
+    assert auto_backup.listing(old_install / "data")["count"] == 0
+
+
+def test_the_setup_check_leaves_a_local_profile_for_the_host(
+    old_install: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`launch.py --check` (the shortcut's setup step) no longer upgrades a
+    local profile on its own: the upgrade waits for the opening that copies
+    it first."""
+    profile = load_registry(old_install).current
+    db = old_install / profile.db
+    launch = _launch_module()
+    monkeypatch.setattr(launch, "ROOT", old_install)
+    monkeypatch.chdir(old_install)
+    monkeypatch.setattr(sys, "argv", ["launch.py", "--check", "--no-open", "--port", "8999"])
+    assert launch.main() == 0
+    assert _schema(db) == BEFORE
+    assert auto_backup.listing(old_install / "data")["count"] == 0
