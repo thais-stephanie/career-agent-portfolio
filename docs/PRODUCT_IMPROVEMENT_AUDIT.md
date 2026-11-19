@@ -215,6 +215,20 @@ with explicit invalidation, which this pass deliberately did not take on.
 
 ## 10. Decisions deliberately deferred
 
+* **PRIORITY (owner, 2026-11-19): identifiable names in Deep Reading, and the
+  real package before it is sent.** Two privacy improvements, recorded for
+  the release after beta.4 and not built in it:
+  1. `semantic/deep_run.redact` replaces links, e-mail addresses, phone
+     numbers, years and the words of the display name, but not an employer,
+     client or product named inside a confirmed evidence line's own wording.
+     Those names leave the computer today when a profile allows evidence for
+     a provider (stated in [PRIVACY.md](PRIVACY.md) and the release notes).
+  2. The preview shows **one example** of the evidence that would go with the
+     first selected posting, not the package each request will carry. The
+     improvement is to show the real per-posting package, as it will be sent,
+     before the person confirms the run.
+  Until then the documented behaviour is the current one, and the texts in
+  PRIVACY.md and the beta.4 release notes describe it as it is.
 * **Inert preferences.** `preferences.remote.accepted_work_models`,
   `require_remote` and `preferences.seniority.preferred` are saved and displayed
   but nothing matches, filters or ranks by them. The setup therefore does not ask

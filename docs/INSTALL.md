@@ -538,16 +538,41 @@ The old folder stays as it was until you decide to delete it, so nothing is
 lost if something goes wrong.
 
 1. Stop Career Agent (**Ctrl+C** in the launcher window).
-2. Make a [profile backup](#backups) and a catalogue backup. If the old
-   folder is **v0.1.0-alpha.2**, skip this step: its backup command is older
-   and works differently. The update does not change the old folder, so it
-   stays as your copy.
+2. **Required: back up the shared job catalogue, and check the copy.** The
+   new version changes the catalogue and does not copy it for you (it does
+   copy each profile, see [BACKUPS.md](BACKUPS.md)). In the **old** folder,
+   [open PowerShell](#windows-open-powershell) and run, with your first
+   profile's name between the quotes:
+
+   ```powershell
+   .\.venv\Scripts\career-agent.exe backup --catalogue --profile "My profile"
+   .\.venv\Scripts\career-agent.exe backup --profile "My profile"
+   ```
+
+   Each prints `Wrote backups\...zip`. Check the catalogue copy, with the
+   name the first line printed:
+
+   ```powershell
+   .\.venv\Scripts\python.exe -c "import sys, zipfile; z = zipfile.ZipFile(sys.argv[1]); print('OK' if z.testzip() is None and 'catalogue.db' in z.namelist() else 'NOT OK')" backups\career-agent-catalogue-<date>.zip
+   ```
+
+   Go on only when it prints **OK**. If it prints NOT OK or an error, free
+   some disk space, run the backup again, and do not update until it says
+   OK. A version newer than v0.2.0-beta.3 checks the archive itself and
+   prints `verified` and the catalogue's schema step. If the catalogue
+   backup says the installation has not been split, it has no shared
+   catalogue yet: the profile backup holds the postings.
+
+   If the old folder is **v0.1.0-alpha.2**, its backup command is older and
+   has no catalogue: skip this step and rely on the old folder, which the
+   update does not change.
 3. Download and extract the new version, as in
    [Path B](#path-b-on-windows-download-and-double-click). It gets a new
    folder name, for example **Career-Agent-v0.2.0-beta.3-Windows**.
 4. In File Explorer, open **View**, then **Show**, and tick **File name
    extensions**, so you see full names such as `search.local.yaml`.
-5. From the **old** folder, copy these into the **new** folder:
+5. From the **old** folder, **copy** (never move) these into the **new**
+   folder, so the old folder stays a complete copy of your data:
    - the whole `data` folder;
    - the files in `config` whose names end in `.local.yaml` (into the new
      `config` folder);
@@ -562,8 +587,11 @@ lost if something goes wrong.
    they come across with it.
    If Windows asks whether to replace files, choose **Replace**.
 6. Double-click **Start-Career-Agent.cmd** in the **new** folder. The first
-   start installs the new version's libraries and updates your data to the
-   new format. Your jobs, profiles and applications stay.
+   start installs the new version's libraries, makes a verified copy of the
+   profile it opens in `data\backups\auto`, and then updates your data to
+   the new format. On a large profile the copy takes minutes before the app
+   opens. If the copy cannot be made, the window says so and nothing is
+   changed. Your jobs, profiles and applications stay.
 7. If a notice above your job list says how many scores were calculated by
    an earlier version, press **Recalculate search fit** in that notice once.
    It stays on your computer, calls no AI provider and takes a few minutes on

@@ -7,18 +7,20 @@ into it ([how](docs/INSTALL.md#updating-to-a-new-version)), then press
 
 ## Before you update: what to expect
 
-- **Make your own backup first.** The documented update keeps your old
-  folder untouched, and that folder is your copy until you delete it. Make a
-  profile backup and a catalogue backup as well
-  ([how](docs/INSTALL.md#updating-to-a-new-version)). Career Agent can also
-  copy a profile by itself before an upgrade changes it, and refuses the
-  upgrade when that copy cannot be made and verified. In this version that
-  copy is made when you switch to a profile inside the app, not for the
-  profile the launcher opens first, and never for the shared job catalogue
-  ([BACKUPS.md](docs/BACKUPS.md)).
-  [OWNER: if the launcher fix (decision D1) ships, replace the last sentence
-  with: "It is made for every profile that holds data, the first time this
-  version opens it; the shared job catalogue is not copied."]
+- **Back up the shared job catalogue yourself. This step is required.**
+  This update changes the catalogue in five steps and Career Agent does not
+  copy it for you. In the **old** folder, before you start the new version,
+  make a catalogue backup and check that it reads back, then copy (never
+  move) the `data` folder, so the old folder stays a complete copy
+  (steps 2 and 5 of [Updating](docs/INSTALL.md#updating-to-a-new-version)).
+- **Your profiles are copied for you.** The first time this version opens a
+  profile that holds data, including the one the launcher opens first, it
+  makes a verified copy in `data\backups\auto` before changing it, and
+  refuses the upgrade when that copy cannot be made and verified. On a large
+  profile this takes minutes, before the app opens, and needs free space
+  about the size of the profile in the system's temporary folder
+  ([BACKUPS.md](docs/BACKUPS.md)). A profile backup of your own is still
+  advised.
 - **Your data moves from schema 49 to 63** in fourteen steps. Thirteen only
   add tables, columns or indexes; one rebuilds a table that this same
   version introduces. Jobs, profiles,
@@ -58,7 +60,8 @@ into it ([how](docs/INSTALL.md#updating-to-a-new-version)), then press
   or client you named in your own wording is not. The reading gives three answers (how central
   your work is, what you have shown, what is left to confirm) and the
   decision is still made by code. You can show, filter, sort and export by it
-  (ADR-0035, ADR-0039). [OWNER: confirm it ships enabled as an option.]
+  (ADR-0035, ADR-0039). It is an option: nothing is read until you start it,
+  and it does not change the list's order unless you choose that order.
 - **Is the ad still online?** Find jobs can check, on request, whether up to
   200 adverts are still published. A removed advert leaves the default search
   only; it stays in saved jobs, applications and resumes, and its score does
@@ -81,7 +84,7 @@ into it ([how](docs/INSTALL.md#updating-to-a-new-version)), then press
   BambooHR for a short list of employers whose own careers page was checked
   first (two at release). BambooHR is not counted among the integrated
   sources: its permission is a judgement recorded in the source catalogue,
-  and it can be withdrawn. [OWNER: decision O3; this wording is option A.]
+  and it can be withdrawn.
 - **For scripts and scheduled tasks**: `career-agent rescore --no-migrate`
   refuses pending migrations and holds the maintenance lock;
   `career-agent export-jobs --out FILE` writes the Jobs list exactly as the
@@ -92,15 +95,15 @@ into it ([how](docs/INSTALL.md#updating-to-a-new-version)), then press
 
 - **Optional preferences only add.** "Work you want" and "Tools and methods"
   can raise a posting and can no longer lower one (ADR-0036).
-- **The list is ordered by the deep reading when there is one.** Current
-  readings come first, by level, then out-of-date ones, then postings not
-  read yet, in Search Fit order. If you never use Deep reading, the order is
-  the same as before. If only some postings have a reading, a posting read
-  as low comes before one not read yet. A dated posting its source still
-  listed within 7 days counts as fresh and says "still listed". Postings with
-  fewer than 200 characters of text are shown apart as leads, "fit not
+- **The list keeps its Search Fit order, and Deep reading can order it on
+  request.** Best match first stays the default for the Jobs list, Home, the
+  Today digest and the export. Choose **Deep reading first** to put current
+  readings first, by level, then out-of-date ones, then postings not read
+  yet; while only some postings have a reading, that order puts a posting
+  read as low before one not read yet. A dated posting its source still
+  listed within 7 days counts as fresh and says "still listed". Postings
+  with fewer than 200 characters of text are shown apart as leads, "fit not
   assessed", instead of as weak matches (ADR-0039).
-  [OWNER: decision O2, see 02-adr-0039-briefing-decisao.md.]
 - **Pay.** A salary figure is read whole, with its currency and period taken
   only from its own text; a period inferred from the amount is labelled
   "read as"; a monthly LATAM amount is no longer read as yearly; Salary sorts
@@ -143,9 +146,12 @@ into it ([how](docs/INSTALL.md#updating-to-a-new-version)), then press
 
 - Deep reading and the ad check are optional and start only when you start
   them; what each sends is in [PRIVACY.md](docs/PRIVACY.md).
-- When Career Agent makes its own safety copy before an upgrade, a copy that
-  fails stops that upgrade, and the 2 GiB limit never drops the last valid
-  copy of a profile. The shared job catalogue is never copied automatically.
+- Before an upgrade changes a profile, Career Agent makes a verified copy of
+  it; a copy that fails stops that upgrade, and the 2 GiB limit never drops
+  the last valid copy of a profile. The shared job catalogue is never copied
+  automatically, so its backup is a required step of the update. A
+  catalogue backup made with `career-agent backup --catalogue` is now read
+  back and checked before it is kept, and says which schema step it holds.
 - Examples and fixtures are fully synthetic.
 
 ## Known limits
