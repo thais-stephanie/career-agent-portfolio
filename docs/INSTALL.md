@@ -538,34 +538,24 @@ The old folder stays as it was until you decide to delete it, so nothing is
 lost if something goes wrong.
 
 1. Stop Career Agent (**Ctrl+C** in the launcher window).
-2. **Required: back up the shared job catalogue, and check the copy.** The
-   new version changes the catalogue and does not copy it for you (it does
-   copy each profile, see [BACKUPS.md](BACKUPS.md)). In the **old** folder,
+2. **Back up your profile in the old folder.** In the **old** folder,
    [open PowerShell](#windows-open-powershell) and run, with your first
    profile's name between the quotes:
 
    ```powershell
-   .\.venv\Scripts\career-agent.exe backup --catalogue --profile "My profile"
    .\.venv\Scripts\career-agent.exe backup --profile "My profile"
    ```
 
-   Each prints `Wrote backups\...zip`. Check the newest catalogue copy:
+   It prints `Wrote backups\...zip`. The shared job catalogue is backed up
+   in step 6, **with the new version**: this update changes the catalogue,
+   and the new version refuses to change it until it finds a verified
+   backup that it made itself of that exact catalogue. A catalogue backup
+   made by v0.2.0-beta.3 or older does not count for that check (it is
+   still a valid copy to keep, if you have the disk space).
 
-   ```powershell
-   $copy = (Get-ChildItem backups\career-agent-catalogue-*.zip | Sort-Object LastWriteTime | Select-Object -Last 1).FullName
-   .\.venv\Scripts\python.exe -c "import sys, zipfile; z = zipfile.ZipFile(sys.argv[1]); print('OK' if z.testzip() is None and 'catalogue.db' in z.namelist() else 'NOT OK')" $copy
-   ```
-
-   Go on only when it prints **OK**. If it prints NOT OK or an error, free
-   some disk space, run the backup again, and do not update until it says
-   OK. A version newer than v0.2.0-beta.3 checks the archive itself and
-   prints `verified` and the catalogue's schema step. If the catalogue
-   backup says the installation has not been split, it has no shared
-   catalogue yet: the profile backup holds the postings.
-
-   If the old folder is **v0.1.0-alpha.2**, its backup command is older and
-   has no catalogue: skip this step and rely on the old folder, which the
-   update does not change.
+   If the old folder is **v0.1.0-alpha.2**, its backup command is older:
+   skip this step and rely on the old folder, which the update does not
+   change.
 3. Download and extract the new version, as in
    [Path B](#path-b-on-windows-download-and-double-click). It gets a new
    folder name, for example **Career-Agent-v0.2.0-beta.4-Windows**.
@@ -587,11 +577,36 @@ lost if something goes wrong.
    they come across with it.
    If Windows asks whether to replace files, choose **Replace**.
 6. Double-click **Start-Career-Agent.cmd** in the **new** folder. The first
-   start installs the new version's libraries, makes a verified copy of the
-   profile it opens in `data\backups\auto`, and then updates your data to
-   the new format. On a large profile the copy takes minutes before the app
-   opens. If the copy cannot be made, the window says so and nothing is
-   changed. Your jobs, profiles and applications stay.
+   start installs the new version's libraries. Then:
+
+   - **If the window says "The shared job catalogue was NOT upgraded and
+     nothing was changed"**, the catalogue needs a backup first. Close the
+     window, [open PowerShell](#windows-open-powershell) in the **new**
+     folder and run:
+
+     ```powershell
+     .\.venv\Scripts\career-agent.exe backup --catalogue --profile "My profile"
+     ```
+
+     It reads the archive back, checks the copy, and its table shows
+     `verified: yes` and `upgrade check: registered`. Only then double-click
+     **Start-Career-Agent.cmd** again. The copy needs free disk space about
+     the size of the catalogue (`data\shared\catalogue.db`) in the system's
+     temporary folder, plus the archive (about a third of that). If the
+     backup fails, nothing is changed: free some space and run it again.
+     Do not collect jobs between the backup and the start: a catalogue
+     written after its backup is refused again, because that backup is no
+     longer the catalogue as it is.
+   - Then the start makes a verified copy of the profile it opens in
+     `data\backups\auto`, and updates your data to the new format. On a
+     large profile the copy takes minutes before the app opens. If the copy
+     cannot be made, the window says so and nothing is changed. Your jobs,
+     profiles and applications stay.
+
+   The check is in the program, not only in these steps: the launcher,
+   `career-agent migrate` and every command that updates the database first
+   refuse the same way. [BACKUPS.md](BACKUPS.md#the-catalogue-upgrade-check)
+   says what is checked and how to recover.
 7. If a notice above your job list says how many scores were calculated by
    an earlier version, press **Recalculate search fit** in that notice once.
    It stays on your computer, calls no AI provider and takes a few minutes on
@@ -634,7 +649,8 @@ On macOS and Linux, copy the same items between the two folders, then run the
 install and start commands from [Path B](#4-install) in the new folder.
 
 An installation from **v0.1.0-alpha.2** updates the same way (skip the
-backup commands in step 2). It becomes the
+backup command in step 2; it has no shared catalogue, so step 6 never asks
+for one). It becomes the
 first local profile, **My profile**, and keeps its postings in its own
 database. Moving them into the shared catalogue is a separate step
 (`career-agent catalogue split`, described in

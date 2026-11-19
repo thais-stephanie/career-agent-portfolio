@@ -7,12 +7,17 @@ into it ([how](docs/INSTALL.md#updating-to-a-new-version)), then press
 
 ## Before you update: what to expect
 
-- **Back up the shared job catalogue yourself. This step is required.**
-  This update changes the catalogue in five steps and Career Agent does not
-  copy it for you. In the **old** folder, before you start the new version,
-  make a catalogue backup and check that it reads back, then copy (never
-  move) the `data` folder, so the old folder stays a complete copy
-  (steps 2 and 5 of [Updating](docs/INSTALL.md#updating-to-a-new-version)).
+- **The shared job catalogue needs a backup first, and Career Agent checks
+  it.** This update changes the catalogue in five steps and does not copy it
+  for you (about 10 GB on a large installation). Before the first step, the
+  new version looks for a verified backup of that catalogue, made by the new
+  version, of the catalogue exactly as it is. Without one it changes nothing
+  and says which command to run: `career-agent backup --catalogue --profile
+  "My profile"` in the **new** folder, then start again (step 6 of
+  [Updating](docs/INSTALL.md#updating-to-a-new-version)). A catalogue backup
+  made by v0.2.0-beta.3 does not count. Copy (never move) the `data` folder,
+  so the old folder stays a complete copy
+  ([what is checked, and how to recover](docs/BACKUPS.md#the-catalogue-upgrade-check)).
 - **Your profiles are copied for you.** The first time this version opens a
   profile that holds data, including the one the launcher opens first, it
   makes a verified copy in `data\backups\auto` before changing it, and
@@ -149,9 +154,13 @@ into it ([how](docs/INSTALL.md#updating-to-a-new-version)), then press
 - Before an upgrade changes a profile, Career Agent makes a verified copy of
   it; a copy that fails stops that upgrade, and the 2 GiB limit never drops
   the last valid copy of a profile. The shared job catalogue is never copied
-  automatically, so its backup is a required step of the update. A
-  catalogue backup made with `career-agent backup --catalogue` is now read
-  back and checked before it is kept, and says which schema step it holds.
+  automatically; instead an upgrade that would change it is refused, with
+  nothing changed, until a verified backup of that exact catalogue exists.
+  The launcher and every command check it. A catalogue backup made with
+  `career-agent backup --catalogue` is read back and checked before it is
+  kept, says which schema step it holds, and is registered for that check.
+  The only way past it is the explicit, recorded
+  `CAREER_AGENT_ALLOW_CATALOGUE_UPGRADE_WITHOUT_BACKUP=1`.
 - Examples and fixtures are fully synthetic.
 
 ## Known limits
