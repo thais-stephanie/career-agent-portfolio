@@ -135,11 +135,14 @@ the X1 blind evaluation (`out/architecture-audit-20261021/`) found:
 Point 3 is changed, the rest is not.
 
 - `sort=score` (Search Fit) is the default for the Jobs list, for the
-  sections of the Home and digest pages and for `export-jobs`. One constant,
-  `storage.mvp_repo.DEFAULT_LIST_SORT`, holds it, so the four cannot
-  disagree.
+  sections of the Home and digest pages and for `export-jobs`. Those four
+  read one constant, `storage.mvp_repo.DEFAULT_LIST_SORT`. The command-line
+  digest (`digest.py`), `JobFilter.sort` and the front end (`state.js`,
+  `main.js`, `table.js`) write the same value, `score`, as a literal; the
+  tests above catch a change to one without the others.
 - `sort=deep` stays: in the sort menu ("Deep reading first"), as the Deep
-  reading column's sort in the table, and in the API. Asked for, it orders
+  reading column's sort in the table (its first press is best level first,
+  like the menu), and in the API. Asked for, it orders
   exactly as point 3 describes.
 - The lane (shortlist apart from leads), the still-listed rule and the
   relation are unchanged and do not depend on the sort.

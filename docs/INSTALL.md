@@ -549,11 +549,11 @@ lost if something goes wrong.
    .\.venv\Scripts\career-agent.exe backup --profile "My profile"
    ```
 
-   Each prints `Wrote backups\...zip`. Check the catalogue copy, with the
-   name the first line printed:
+   Each prints `Wrote backups\...zip`. Check the newest catalogue copy:
 
    ```powershell
-   .\.venv\Scripts\python.exe -c "import sys, zipfile; z = zipfile.ZipFile(sys.argv[1]); print('OK' if z.testzip() is None and 'catalogue.db' in z.namelist() else 'NOT OK')" backups\career-agent-catalogue-<date>.zip
+   $copy = (Get-ChildItem backups\career-agent-catalogue-*.zip | Sort-Object LastWriteTime | Select-Object -Last 1).FullName
+   .\.venv\Scripts\python.exe -c "import sys, zipfile; z = zipfile.ZipFile(sys.argv[1]); print('OK' if z.testzip() is None and 'catalogue.db' in z.namelist() else 'NOT OK')" $copy
    ```
 
    Go on only when it prints **OK**. If it prints NOT OK or an error, free
@@ -568,7 +568,7 @@ lost if something goes wrong.
    update does not change.
 3. Download and extract the new version, as in
    [Path B](#path-b-on-windows-download-and-double-click). It gets a new
-   folder name, for example **Career-Agent-v0.2.0-beta.3-Windows**.
+   folder name, for example **Career-Agent-v0.2.0-beta.4-Windows**.
 4. In File Explorer, open **View**, then **Show**, and tick **File name
    extensions**, so you see full names such as `search.local.yaml`.
 5. From the **old** folder, **copy** (never move) these into the **new**

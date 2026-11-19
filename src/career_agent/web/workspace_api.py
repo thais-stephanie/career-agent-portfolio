@@ -2171,9 +2171,12 @@ class WorkspaceRoutes(_MixinBase):
             for section in sections(config, show=show, last_reviewed_at=seen_at, age=age)
             if section.key in wanted
         ]
-        # ONE SNAPSHOT for choosing the levels and reading the pages: a score
-        # written in between must not put on a page a read posting whose level
-        # was not chosen (it would sort as unread). A read transaction only.
+        # ONE SNAPSHOT for choosing the levels and reading the pages, so a
+        # section that sorts or filters by the reading never sees a read
+        # posting without its level. Under the default order (Search Fit,
+        # ADR-0039 option C) no section reads the levels: they are still
+        # derived, a known cost recorded for removal after beta.4. A read
+        # transaction only.
         began = not conn.in_transaction
         if began:
             conn.execute("BEGIN")

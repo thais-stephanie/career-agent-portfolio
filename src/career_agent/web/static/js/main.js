@@ -1228,11 +1228,16 @@ function paint(state) {
         // keeps the focus, so a keyboard user can press it again.
         sortFocus = column;
         const current = store.get();
-        if (current.sort !== column) store.set({ sort: column, direction: 'asc', offset: 0 });
-        else if (current.direction === 'asc') store.set({ direction: 'desc', offset: 0 });
+        // The deep reading starts best level first, as the sort menu's "Deep
+        // reading first" does; every other column starts ascending.
+        const first = column === 'deep' ? 'desc' : 'asc';
+        const second = first === 'asc' ? 'desc' : 'asc';
+        if (current.sort !== column) store.set({ sort: column, direction: first, offset: 0 });
         // Search Fit's order IS the default (ADR-0039, option C), so that
         // column alternates, and any other goes back to it.
-        else if (column === 'score') store.set({ direction: 'asc', offset: 0 });
+        else if (column === 'score') {
+          store.set({ direction: current.direction === 'asc' ? 'desc' : 'asc', offset: 0 });
+        } else if (current.direction === first) store.set({ direction: second, offset: 0 });
         else store.set({ sort: 'score', direction: 'desc', offset: 0 });
       },
       onOpen: openJob,

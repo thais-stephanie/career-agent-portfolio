@@ -162,7 +162,7 @@ def test_a_launch_whose_copy_fails_changes_nothing(
 def test_the_setup_check_leaves_a_local_profile_for_the_host(
     old_install: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """`launch.py --check` (the shortcut's setup step) no longer upgrades a
+    """`launch.py --check` (`Start-Career-Agent.cmd -Check`) no longer upgrades a
     local profile on its own: the upgrade waits for the opening that copies
     it first."""
     profile = load_registry(old_install).current
