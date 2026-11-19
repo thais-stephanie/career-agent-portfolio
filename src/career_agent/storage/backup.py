@@ -262,6 +262,34 @@ class CatalogueBackupResult:
     jobs: int = 0
     open_jobs: int = 0
     tables: list[str] = field(default_factory=list)
+    #: The catalogue's own schema step (its `schema_migration` ledger), so a
+    #: person updating can see the copy was made BEFORE the new version
+    #: changed it: an older number than the new version's is the point.
+    schema: int = 0
+    #: True once the archive read back whole and the database inside passed
+    #: `PRAGMA quick_check`. An archive that does not is removed, never kept.
+    verified: bool = False
+
+
+class CatalogueBackupNotVerified(ValueError):
+    """The catalogue archive was written and did not read back as sound."""
+
+
+def _archive_reads_back(archive: Path, staged: Path) -> bool:
+    """The archive reads back whole, and the snapshot it holds is a sound
+    database: the same two checks the automatic profile copy makes
+    (`auto_backup._verified`)."""
+    try:
+        with zipfile.ZipFile(archive) as opened:
+            if opened.testzip() is not None:
+                return False
+        conn = sqlite3.connect(f"file:{staged}?mode=ro", uri=True)
+        try:
+            return conn.execute("PRAGMA quick_check").fetchone()[0] == "ok"
+        finally:
+            conn.close()
+    except (OSError, zipfile.BadZipFile, sqlite3.Error):
+        return False
 
 
 def create_catalogue_backup(
@@ -301,6 +329,10 @@ def create_catalogue_backup(
             raise ValueError(f"the catalogue holds private tables and was not archived: {private}")
         result.jobs = _count(live, "SELECT COUNT(*) AS n FROM job")
         result.open_jobs = _count(live, "SELECT COUNT(*) AS n FROM job WHERE closed_at IS NULL")
+        if "schema_migration" in result.tables:
+            result.schema = _count(
+                live, "SELECT COALESCE(MAX(version), 0) AS n FROM schema_migration"
+            )
     finally:
         live.close()
     result.database_bytes = snapshot.stat().st_size
@@ -311,6 +343,7 @@ def create_catalogue_backup(
             "database": snapshot.name,
             "jobs": result.jobs,
             "open_jobs": result.open_jobs,
+            "schema": result.schema,
             "contains_profile_data": (
                 "No. Public job data only: postings, descriptions, source payloads, "
                 "employers, boards and the search index. No CV, evidence, preferences, "
@@ -331,4 +364,13 @@ def create_catalogue_backup(
     with zipfile.ZipFile(destination, "w", zipfile.ZIP_DEFLATED) as archive:
         archive.write(snapshot, snapshot.name)
         archive.writestr("MANIFEST.json", manifest)
+    # VERIFIED, OR NOT KEPT. The person updating is told to make this copy
+    # before the new version changes the catalogue; a copy that cannot be read
+    # back is the false comfort that instruction exists to prevent.
+    if not _archive_reads_back(destination, snapshot):
+        destination.unlink(missing_ok=True)
+        raise CatalogueBackupNotVerified(
+            f"the catalogue archive did not read back as sound and was removed: {destination}"
+        )
+    result.verified = True
     return result

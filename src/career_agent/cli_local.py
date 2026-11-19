@@ -1382,7 +1382,7 @@ def _check_profile_pair(db: Path, config_dir: Path) -> None:
 def _backup_catalogue(db: Path, out: Path | None) -> None:
     import tempfile
 
-    from career_agent.storage.backup import create_catalogue_backup
+    from career_agent.storage.backup import CatalogueBackupNotVerified, create_catalogue_backup
     from career_agent.storage.catalogue import catalogue_path
 
     source = catalogue_path(db)
@@ -1395,14 +1395,25 @@ def _backup_catalogue(db: Path, out: Path | None) -> None:
         raise typer.Exit(code=2)
     destination = out or Path("backups") / f"career-agent-catalogue-{_utc_stamp()}.zip"
     with tempfile.TemporaryDirectory() as scratch:
-        result = create_catalogue_backup(
-            catalogue=source, destination=destination, staging=Path(scratch) / "backup"
-        )
+        try:
+            result = create_catalogue_backup(
+                catalogue=source, destination=destination, staging=Path(scratch) / "backup"
+            )
+        except CatalogueBackupNotVerified as exc:
+            typer.secho(
+                f"{exc}. Check the free disk space and run the backup again; "
+                "do not update until it says verified.",
+                fg=typer.colors.RED,
+                err=True,
+            )
+            raise typer.Exit(code=1) from exc
     typer.secho(f"Wrote {result.path}", bold=True)
     _table(
         [
             ("postings", result.jobs),
             ("open postings", result.open_jobs),
+            ("catalogue schema", result.schema),
+            ("verified", "yes: read back whole, and the database passed quick_check"),
             ("profile data", "none: each profile is backed up on its own"),
             ("database bytes", result.database_bytes),
         ]

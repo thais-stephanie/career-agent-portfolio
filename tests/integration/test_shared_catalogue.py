@@ -452,6 +452,24 @@ def test_a_profile_backup_holds_no_postings_and_a_catalogue_backup_no_person(
         names = archive.namelist()
     assert manifest["contains_profile_data"].startswith("No.")
     assert names == ["catalogue.db", "MANIFEST.json"]
+    # Verified, and it says which schema step it copied: the step a person
+    # updating compares with the new version's before the first launch.
+    assert shared.verified is True
+    assert manifest["schema"] == shared.schema > 0
+
+
+def test_a_catalogue_backup_that_does_not_read_back_is_removed(
+    two_profiles: dict, tmp_path: Path, monkeypatch
+) -> None:
+    from career_agent.storage import backup
+
+    monkeypatch.setattr(backup, "_archive_reads_back", lambda _archive, _staged: False)
+    target = tmp_path / "catalogue.zip"
+    with pytest.raises(backup.CatalogueBackupNotVerified):
+        backup.create_catalogue_backup(
+            catalogue=two_profiles["catalogue"], destination=target, staging=tmp_path / "stage"
+        )
+    assert not target.exists(), "an archive that did not verify must not be left to trust"
 
 
 # =========================================================================
