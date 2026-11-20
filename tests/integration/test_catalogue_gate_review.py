@@ -230,3 +230,30 @@ def test_concurrent_registry_writes_never_share_a_temporary_file(tmp_path: Path)
     assert errors == []
     assert catalogue_gate.read_registry(registry, strict=True)["version"] == 1
     assert list(tmp_path.glob("*.tmp")) == []
+
+
+def test_a_new_backup_of_the_partly_upgraded_catalogue_lets_it_continue(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The refusal above has a way forward that needs no override."""
+    root = build_old_install(tmp_path, "split", before=60)
+    _, shared = _files(root)
+    protect_catalogue(root)
+    real = db_module.split_statements
+
+    def fail_on_0062(sql: str):  # noqa: ANN202
+        if "idx_job_input_revision_cover" in sql:
+            raise sqlite3.OperationalError("disk I/O error (test)")
+        return real(sql)
+
+    monkeypatch.setattr(db_module, "split_statements", fail_on_0062)
+    with pytest.raises(db_module.MigrationError):
+        _migrate_profile(root)
+    monkeypatch.undo()
+    _another_process_writes_a_posting(shared)
+    with pytest.raises(CatalogueUpgradeRefused):
+        _migrate_profile(root)
+    protect_catalogue(root)  # the catalogue as it is now: schema 61, edited
+    _migrate_profile(root)
+    assert _schema(shared) == 63
+    assert _registry(root)["upgrades"][-1]["how"] == "BACKUP"
