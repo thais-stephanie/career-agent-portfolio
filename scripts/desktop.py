@@ -71,6 +71,18 @@ FAILED = (
     "happens again, double-click Start-Career-Agent.cmd in the Career Agent folder "
     "to see what went wrong."
 )
+#: The start of every catalogue upgrade refusal (storage/catalogue_gate.py,
+#: REFUSAL_MARKER). This script runs without importing Career Agent, so the
+#: words are repeated here; a test keeps the two the same.
+CATALOGUE_REFUSAL = "The shared job catalogue was NOT upgraded"
+CATALOGUE_REFUSED = (
+    "Career Agent was not updated and nothing was changed: this version changes the "
+    "shared job catalogue, and it needs a verified backup of the catalogue first. "
+    "Close Career Agent, open PowerShell in the Career Agent folder and run:\n"
+    '  .\\.venv\\Scripts\\career-agent.exe backup --catalogue --profile "My profile"\n'
+    "then open Career Agent again. The full reason is in data/logs/desktop.log "
+    "(until the next start) and in data/shared/catalogue-backups.json."
+)
 SLOW = (
     "Career Agent is taking longer than usual to start, for example after an update. "
     "Its window opens by itself when it is ready."
@@ -270,7 +282,13 @@ def run() -> int:
     while not isinstance(probe(), dict):
         if child.poll() is not None:
             text = LOG.read_text(encoding="utf-8", errors="replace")
-            message(PORT_BUSY if "already in use" in text else FAILED)
+            message(
+                CATALOGUE_REFUSED
+                if CATALOGUE_REFUSAL in text
+                else PORT_BUSY
+                if "already in use" in text
+                else FAILED
+            )
             return 1
         if not warned and time.monotonic() - started > READY_SECONDS:
             # A first start after an update can migrate a large database.

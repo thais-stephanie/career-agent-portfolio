@@ -178,6 +178,19 @@ def test_a_new_backup_keeps_an_unreadable_registry_aside(split: Path) -> None:
     _migrate_profile(split)
 
 
+def test_the_desktop_shortcut_names_a_catalogue_refusal() -> None:
+    """The shortcut (pythonw, no console) showed its generic "could not start,
+    try again" for a refusal whose reason was only in a log it overwrites on
+    the next start. Windows-only module, so this reads its source."""
+    text = (REPO_ROOT / "scripts" / "desktop.py").read_text(encoding="utf-8")
+    assert catalogue_gate.REFUSAL_MARKER in text
+    assert "CATALOGUE_REFUSED" in text
+    sentence = catalogue_gate._sentence(
+        "NO_BACKUP", catalogue_gate.State(None, {}, None, 0), Path("c.db")
+    )
+    assert catalogue_gate.REFUSAL_MARKER in sentence
+
+
 def test_the_override_does_not_write_over_an_unreadable_registry(
     split: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
