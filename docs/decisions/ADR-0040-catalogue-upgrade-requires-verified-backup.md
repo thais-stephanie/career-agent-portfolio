@@ -24,8 +24,12 @@ in `docs/INSTALL.md` that nothing enforced.
 2. The gate allows the upgrade when the catalogue is empty, has no ledger
    (new), has nothing catalogue-scoped pending, or a registered backup in
    `catalogue-backups.json` matches it on identity (`catalogue_id`), the full
-   migration ledger, the write counter (`population_revision`) and the
-   posting count, and the archive still has its recorded size and sha256 and
+   migration ledger, the write counter (`population_revision`), the
+   posting count, the input revision (`compute_revision.revision`: payloads,
+   sightings, content, employer renames) and the high-water marks of the
+   append-only records a restore could not recollect (Workable feed reads and
+   answered audit samples, model calls and fingerprints; second review
+   2026-11-20, A4), and the archive still has its recorded size and sha256 and
    its own `MANIFEST.json` names the same identity and ledger.
 3. Otherwise it raises `CatalogueUpgradeRefused` (a `MigrationError`) before
    any statement runs, records the refusal (code, time, identity, schema),
@@ -48,8 +52,22 @@ in `docs/INSTALL.md` that nothing enforced.
 6. The launcher's profile host runs the same check read-only before it
    copies the profile, so a refused start makes no profile copy either. The
    Typer app turns the refusal into a red sentence and exit code 3.
-7. The override is `CAREER_AGENT_ALLOW_CATALOGUE_UPGRADE_WITHOUT_BACKUP=1`,
-   exactly `1`, printed as a warning and recorded as `OVERRIDDEN`.
+7. The override is `CAREER_AGENT_ALLOW_CATALOGUE_UPGRADE_WITHOUT_BACKUP`
+   set to the exact transition, `from-<step>-to-<step>` (owner's provisional
+   decision, 2026-11-20): honoured for that upgrade and its continuation
+   after an interruption, never again once an upgrade it allowed finished
+   (`ALREADY_USED`); `1` (`LEGACY_VALUE`), another transition
+   (`OTHER_UPGRADE`) and anything else (`MALFORMED`) are refusals that name
+   the value and record it. A value saved in the Windows environment is
+   honoured for the upgrade it names, warned about and recorded as
+   `persistent`. Printed as a warning and recorded as `OVERRIDDEN` with its
+   value.
+8. Every read-modify-write of `catalogue-backups.json` holds an operating
+   system lock on `catalogue-backups.json.lock` (fcntl / msvcrt, released
+   when the process dies). The gate decides once outside the lock (where
+   archives are hashed) and again under it, and records under the same
+   turn. A writer that waits 30 s refuses with `REGISTRY_BUSY`. Measured
+   before the lock: 98 to 101 of 120 concurrent registrations lost.
 
 ## Consequences
 

@@ -89,10 +89,21 @@ these hold, and the refusal names the first that does not:
 | a verified backup is registered at all | `NO_BACKUP` |
 | it is of this catalogue (same `catalogue_id`) | `OTHER_CATALOGUE` |
 | it holds exactly the migrations the catalogue holds now | `SCHEMA_MISMATCH` |
-| nothing was written to the catalogue after it (same write counter and posting count) | `STATE_CHANGED` |
+| nothing a restore would lose was written after it (see below) | `STATE_CHANGED` |
 | the archive is still where it was made | `ARCHIVE_MISSING` |
 | its size and sha256 are unchanged | `ARCHIVE_CHANGED` |
 | its own `MANIFEST.json` names this catalogue at this step | `MANIFEST_MISMATCH` |
+
+"Nothing a restore would lose" means: the postings and their write counter,
+the counter the triggers advance on a new archived source payload, a new or
+refreshed sighting and an employer rename, the Workable feed observations and
+answered audit samples, and the record of model calls. What is NOT compared,
+because the next `load-registry`, collection, walk or rescore rebuilds it:
+boards, companies, discovery leads, page availability checks, collector run
+outcomes and every derived table (search index, features, scoring queue). So
+`load-registry` after a backup does not cost a new backup; a collection does.
+A backup registered by an earlier build that did not record all of this asks
+for a new one.
 
 So an old backup, one from another installation, or one made before the last
 collection does not authorise anything. A backup made by v0.2.0-beta.3 or
@@ -124,21 +135,53 @@ back.
 **The registry is never written over when it cannot be read.** If
 `catalogue-backups.json` exists and is damaged, the upgrade is refused and the
 file is left as it is. The next `backup --catalogue` moves it aside as
-`catalogue-backups.json.unreadable-<time>` and starts a new record.
+`catalogue-backups.json.unreadable-<time>-<random>` and starts a new record. A
+file that merely could not be READ for a moment (on Windows, while another
+process replaces it) is not damage: it is never moved, and the backup command
+stops with a sentence; run it again.
 
-**The override is explicit.** `CAREER_AGENT_ALLOW_CATALOGUE_UPGRADE_WITHOUT_BACKUP=1`
-(exactly `1`) lets an upgrade run without a backup. It prints a warning and is
-recorded in the registry as `OVERRIDDEN`, with the time. It is meant for an
-operator who has a copy made another way.
+**One writer at a time.** Every change to the registry holds an operating
+system lock on `catalogue-backups.json.lock` (leave that empty file where it
+is). Two Career Agent programs that write at the same moment take turns, so a
+registered backup, an upgrade record, a refusal or an override is never
+silently lost. A program that cannot get its turn within 30 seconds refuses
+with `REGISTRY_BUSY` and changes nothing: close the other windows and try
+again.
 
-Set it for ONE command in ONE window, and never for the account: in PowerShell
-`$env:CAREER_AGENT_ALLOW_CATALOGUE_UPGRADE_WITHOUT_BACKUP = "1"`, then the
-command, then `Remove-Item Env:CAREER_AGENT_ALLOW_CATALOGUE_UPGRADE_WITHOUT_BACKUP`.
-Never `setx` and never the System Properties dialog: a variable saved there is
-read by every later start, including the desktop shortcut, whose warning goes
-only to `data/logs/desktop.log`, so every future catalogue upgrade would run
-without a backup and without anything on screen saying so. To check it is not
-set: `Get-ChildItem Env:CAREER_AGENT_ALLOW_*` prints nothing.
+**The override names the one upgrade it allows.**
+`CAREER_AGENT_ALLOW_CATALOGUE_UPGRADE_WITHOUT_BACKUP` lets an upgrade run
+without a backup only when it is set to that exact upgrade:
+`from-<step>-to-<step>`, the catalogue's schema step now and the step the new
+version reaches. For an installation at schema 61 updating to 63 that is
+`from-61-to-63`. It prints a warning and is recorded in the registry as
+`OVERRIDDEN`, with the value and the time. It is meant for an operator who has
+a copy made another way.
+
+| Value | What happens |
+|---|---|
+| exactly this upgrade, for example `from-61-to-63` | allowed once, warned, recorded |
+| the same value again, to continue that upgrade after an interruption | allowed (the same upgrade) |
+| the same value after that upgrade finished (for example after restoring the catalogue to 61) | refused, `ALREADY_USED` |
+| another upgrade, for example `from-60-to-63` or `from-61-to-62` | refused, `OTHER_UPGRADE` |
+| `1` (beta.4 RC3) | refused, `LEGACY_VALUE` |
+| anything else | refused, `MALFORMED` |
+
+Every refusal says the value it saw, why it did not count and which value this
+upgrade would need, and records it. Nothing gets past a registry that cannot be
+read or is busy, because the override could not be recorded.
+
+Set it for ONE command in ONE window: in PowerShell
+`$env:CAREER_AGENT_ALLOW_CATALOGUE_UPGRADE_WITHOUT_BACKUP = "from-61-to-63"`,
+then the command, then
+`Remove-Item Env:CAREER_AGENT_ALLOW_CATALOGUE_UPGRADE_WITHOUT_BACKUP`. If it is
+saved in the Windows environment instead (`setx` or the System Properties
+dialog), every later start reads it, including the desktop shortcut. That is
+the only way to override through the shortcut, so it is honoured for the
+upgrade it names, but the warning says it is saved and how to remove it
+(`reg delete HKCU\Environment /v CAREER_AGENT_ALLOW_CATALOGUE_UPGRADE_WITHOUT_BACKUP /f`),
+and the record marks it `persistent`. Because the value names one upgrade, a
+saved value left behind does not allow the next one. To check it is not set:
+`Get-ChildItem Env:CAREER_AGENT_ALLOW_*` prints nothing.
 
 **Recovering after a failed catalogue upgrade.** Close Career Agent. Unzip the
 registered archive and put its `catalogue.db` back as

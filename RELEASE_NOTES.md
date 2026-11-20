@@ -160,7 +160,8 @@ into it ([how](docs/INSTALL.md#updating-to-a-new-version)), then press
   `career-agent backup --catalogue` is read back and checked before it is
   kept, says which schema step it holds, and is registered for that check.
   The only way past it is the explicit, recorded
-  `CAREER_AGENT_ALLOW_CATALOGUE_UPGRADE_WITHOUT_BACKUP=1`.
+  `CAREER_AGENT_ALLOW_CATALOGUE_UPGRADE_WITHOUT_BACKUP`, set to the one
+  upgrade it allows (for example `from-61-to-63`); it never allows a second.
 - Examples and fixtures are fully synthetic.
 
 ## Known limits
