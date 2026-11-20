@@ -1384,6 +1384,7 @@ def _backup_catalogue(db: Path, out: Path | None) -> None:
 
     from career_agent.storage.backup import CatalogueBackupNotVerified, create_catalogue_backup
     from career_agent.storage.catalogue import catalogue_path
+    from career_agent.storage.catalogue_gate import RegistryError
 
     source = catalogue_path(db)
     if not source.exists():
@@ -1403,6 +1404,15 @@ def _backup_catalogue(db: Path, out: Path | None) -> None:
             typer.secho(
                 f"{exc}. Check the free disk space and run the backup again; "
                 "do not update until it says verified.",
+                fg=typer.colors.RED,
+                err=True,
+            )
+            raise typer.Exit(code=1) from exc
+        except RegistryError as exc:
+            typer.secho(
+                f"The archive {destination} was written and verified, but it could not be "
+                f"registered for the upgrade check ({exc}), so it does not authorise an "
+                "upgrade yet. Close every other Career Agent window and run the backup again.",
                 fg=typer.colors.RED,
                 err=True,
             )

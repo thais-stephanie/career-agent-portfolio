@@ -81,8 +81,20 @@ KEEP_REFUSALS = 20
 REFUSAL_MARKER = "The shared job catalogue was NOT upgraded"
 
 
-class RegistryUnreadable(Exception):
-    """`catalogue-backups.json` exists and could not be read as a registry."""
+class RegistryError(Exception):
+    """The record of catalogue backups cannot be used right now."""
+
+
+class RegistryUnreadable(RegistryError):
+    """`catalogue-backups.json` exists and could not be read as a registry.
+
+    `damaged` is True when the file was read and its CONTENT is not a
+    registry (cut-off JSON, wrong shape), and False when reading it failed
+    (on Windows, for a moment, while another process renames over it)."""
+
+    def __init__(self, message: str, *, damaged: bool) -> None:
+        super().__init__(message)
+        self.damaged = damaged
 
 
 class CatalogueUpgradeRefused(MigrationError):
@@ -192,19 +204,21 @@ def read_registry(path: Path, *, strict: bool = False) -> dict[str, Any]:
         return _empty_registry()
     except OSError as exc:
         if strict:
-            raise RegistryUnreadable(f"{path}: {exc}") from exc
+            raise RegistryUnreadable(f"{path}: {exc}", damaged=False) from exc
         return _empty_registry()
     try:
         data = json.loads(text)
     except ValueError as exc:
         if strict:
-            raise RegistryUnreadable(f"{path}: not valid JSON ({exc})") from exc
+            raise RegistryUnreadable(f"{path}: not valid JSON ({exc})", damaged=True) from exc
         return _empty_registry()
     if not isinstance(data, dict) or not all(
-        isinstance(data.get(k, []), list) for k in ("backups", "upgrades", "refusals")
+        isinstance(data.get(k, []), list)
+        and all(isinstance(item, dict) for item in data.get(k, []))
+        for k in ("backups", "upgrades", "refusals")
     ):
         if strict:
-            raise RegistryUnreadable(f"{path}: not a catalogue backup registry")
+            raise RegistryUnreadable(f"{path}: not a catalogue backup registry", damaged=True)
         return _empty_registry()
     data.setdefault("backups", [])
     data.setdefault("upgrades", [])
@@ -239,6 +253,17 @@ def _write_registry(path: Path, data: dict[str, Any]) -> None:
             temporary.unlink()
 
 
+def _set_aside(path: Path) -> Path:
+    """Move a damaged registry out of the way without replacing an earlier
+    one set aside (two in the same second must both survive)."""
+    stamp = _now().replace(":", "")
+    while True:
+        aside = path.with_name(f"{path.name}.unreadable-{stamp}-{os.urandom(3).hex()}")
+        if not aside.exists():
+            path.rename(aside)
+            return aside
+
+
 def _now() -> str:
     return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
@@ -268,9 +293,13 @@ def register_backup(catalogue_file: Path, archive: Path, snapshot_state: State) 
     path = registry_path(catalogue_file)
     try:
         data = read_registry(path, strict=True)
-    except RegistryUnreadable:
-        # Kept, never overwritten: it may hold the record of earlier upgrades.
-        path.replace(path.with_name(f"{path.name}.unreadable-{_now().replace(':', '')}"))
+    except RegistryUnreadable as exc:
+        if not exc.damaged:
+            # Could not be READ just now: it may be sound. Moving it aside
+            # would split the record of an upgrade in progress in two.
+            raise
+        # Damaged: kept, never overwritten, under a name no later move reuses.
+        _set_aside(path)
         data = _empty_registry()
     archive = Path(archive).resolve()
     entry = {
@@ -523,12 +552,17 @@ def authorise(conn: sqlite3.Connection, pending: list[Any]) -> Authorisation | N
         return None
     assert catalogue_file is not None or verdict != "ALLOW_BACKUP"
     registry = registry_path(catalogue_file) if catalogue_file else Path(REGISTRY_FILE)
+    footprint = _footprint(now)
     maybe = _writable_registry(registry)
+    if maybe is None and verdict == "ALLOW_EMPTY":
+        # Nothing to protect, so nothing to record (and an unreadable record
+        # is never written over); a posting written before the first step
+        # still stops it, because the step confirms what was decided.
+        return Authorisation(how="EMPTY", record_id="", registry=registry, expected=footprint)
     if maybe is None:
         # Not even the override proceeds without a record it can write.
         raise _refuse(registry, None, "REGISTRY_UNREADABLE", now, catalogue_file or registry)
     data = maybe
-    footprint = _footprint(now)
     if verdict == "ALLOW_RESUMED" and record is not None:
         record_id = str(record["id"])
         for stored in data["upgrades"]:
@@ -572,7 +606,7 @@ def authorise(conn: sqlite3.Connection, pending: list[Any]) -> Authorisation | N
     except OSError as exc:
         # An upgrade that cannot be recorded cannot be resumed or audited.
         if how == "EMPTY":
-            return None
+            return Authorisation(how="EMPTY", record_id="", registry=registry, expected=footprint)
         raise CatalogueUpgradeRefused(
             "AUDIT_UNWRITABLE", _sentence("AUDIT_UNWRITABLE", now, registry, str(exc))
         ) from exc
@@ -617,9 +651,13 @@ def _update_record(authorisation: Authorisation, **fields: Any) -> None:
         data = read_registry(authorisation.registry, strict=True)
     except RegistryUnreadable:
         return  # never overwritten; an unrecorded step only refuses a resume
+    found = False
     for record in data["upgrades"]:
-        if record.get("id") == authorisation.record_id:
+        if authorisation.record_id and record.get("id") == authorisation.record_id:
             record.update(fields)
+            found = True
+    if not found:
+        return  # nothing of ours to update: never rewrite someone else's record
     with contextlib.suppress(OSError):
         _write_registry(authorisation.registry, data)
 

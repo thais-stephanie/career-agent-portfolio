@@ -217,7 +217,8 @@ def test_concurrent_registry_writes_never_share_a_temporary_file(tmp_path: Path)
         try:
             for i in range(20):
                 catalogue_gate._write_registry(
-                    registry, {"version": 1, "backups": [], "upgrades": [], "refusals": [n, i]}
+                    registry,
+                    {"version": 1, "backups": [], "upgrades": [], "refusals": [{"n": n, "i": i}]},
                 )
         except BaseException as exc:  # noqa: BLE001 - collected for the assertion
             errors.append(exc)
