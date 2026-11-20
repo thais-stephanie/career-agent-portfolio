@@ -131,6 +131,15 @@ file is left as it is. The next `backup --catalogue` moves it aside as
 recorded in the registry as `OVERRIDDEN`, with the time. It is meant for an
 operator who has a copy made another way.
 
+Set it for ONE command in ONE window, and never for the account: in PowerShell
+`$env:CAREER_AGENT_ALLOW_CATALOGUE_UPGRADE_WITHOUT_BACKUP = "1"`, then the
+command, then `Remove-Item Env:CAREER_AGENT_ALLOW_CATALOGUE_UPGRADE_WITHOUT_BACKUP`.
+Never `setx` and never the System Properties dialog: a variable saved there is
+read by every later start, including the desktop shortcut, whose warning goes
+only to `data/logs/desktop.log`, so every future catalogue upgrade would run
+without a backup and without anything on screen saying so. To check it is not
+set: `Get-ChildItem Env:CAREER_AGENT_ALLOW_*` prints nothing.
+
 **Recovering after a failed catalogue upgrade.** Close Career Agent. Unzip the
 registered archive and put its `catalogue.db` back as
 `data/shared/catalogue.db`, deleting the `catalogue.db-wal` and
