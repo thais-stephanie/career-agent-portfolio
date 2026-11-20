@@ -255,3 +255,191 @@ def test_the_registry_lock_is_re_entrant_in_one_thread(tmp_path: Path) -> None:
     ):
         catalogue_gate._write_registry(registry, catalogue_gate._empty_registry())
     assert catalogue_gate.read_registry(registry, strict=True)["backups"] == []
+
+
+# -- A3: the override names the one upgrade it allows --------------------------
+
+
+def _shared_migrate(shared: Path, directory: Path | None = None) -> None:
+    from career_agent.storage.db import connect, migrate
+
+    conn = connect(shared)
+    try:
+        migrate(conn) if directory is None else migrate(conn, directory)
+    finally:
+        conn.close()
+
+
+def test_the_exact_transition_allows_this_upgrade_and_is_recorded(
+    split: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv(OVERRIDE_ENV, "from-61-to-63")
+    _migrate_profile(split)
+    assert _schema(_files(split)[1]) == 63
+    err = capsys.readouterr().err
+    assert "WITHOUT a verified backup" in err and "this one upgrade (from-61-to-63)" in err
+    upgrade = catalogue_gate.read_registry(_registry_file(split))["upgrades"][-1]
+    assert upgrade["how"] == "OVERRIDDEN" and upgrade["overrides"] == "NO_BACKUP"
+    assert upgrade["override_value"] == "from-61-to-63" and upgrade["finished_at"]
+    assert upgrade["override"]["used"] is True and upgrade["override"]["persistent"] is None
+
+
+@pytest.mark.parametrize(
+    ("value", "problem"),
+    [
+        ("from-60-to-63", "OTHER_UPGRADE"),  # another schema of origin
+        ("from-61-to-62", "OTHER_UPGRADE"),  # another target
+        ("1", "LEGACY_VALUE"),  # RC3's value
+        ("yes", "MALFORMED"),
+        ("from-61-to-63 ", "MALFORMED"),  # exact means exact
+    ],
+)
+def test_any_other_value_is_refused_in_words_and_recorded(
+    split: Path, monkeypatch: pytest.MonkeyPatch, value: str, problem: str
+) -> None:
+    monkeypatch.setenv(OVERRIDE_ENV, value)
+    before = _snapshot(split)
+    with pytest.raises(CatalogueUpgradeRefused) as caught:
+        _migrate_profile(split)
+    assert caught.value.code == "NO_BACKUP" and caught.value.override_problem == problem
+    message = str(caught.value)
+    assert catalogue_gate.REFUSAL_MARKER in message
+    assert f"set to '{value}', which was not used" in message and "from-61-to-63" in message
+    assert _snapshot(split) == before
+    refusal = catalogue_gate.read_registry(_registry_file(split))["refusals"][-1]
+    assert refusal["override"]["value"] == value and refusal["override"]["problem"] == problem
+    assert refusal["override"]["honoured"] is False
+
+
+def test_the_launchers_check_and_migrate_agree_on_the_override(
+    split: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from career_agent.storage.db import pending_migrations
+
+    _, shared = _files(split)
+    for value, allowed in (("1", False), ("from-60-to-63", False), ("from-61-to-63", True)):
+        monkeypatch.setenv(OVERRIDE_ENV, value)
+        conn = sqlite3.connect(f"file:{shared}?mode=ro", uri=True)
+        conn.row_factory = sqlite3.Row  # as the profile host opens it
+        try:
+            if allowed:
+                catalogue_gate.check(conn, pending_migrations(conn))
+            else:
+                with pytest.raises(CatalogueUpgradeRefused):
+                    catalogue_gate.check(conn, pending_migrations(conn))
+        finally:
+            conn.close()
+
+
+def test_a_value_that_already_allowed_an_upgrade_never_allows_another(
+    split: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Single use: the catalogue is restored to the step the value names (a
+    failed upgrade, rolled back by hand) and a FORGOTTEN variable must not
+    let the second upgrade through without a backup."""
+    import shutil
+
+    _, shared = _files(split)
+    kept = split.parent / "catalogue-at-61.db"
+    shutil.copyfile(shared, kept)
+    monkeypatch.setenv(OVERRIDE_ENV, "from-61-to-63")
+    _shared_migrate(shared)
+    assert _schema(shared) == 63
+    for suffix in ("-wal", "-shm"):
+        Path(f"{shared}{suffix}").unlink(missing_ok=True)
+    shutil.copyfile(kept, shared)  # the restore
+    assert _schema(shared) == 61
+    with pytest.raises(CatalogueUpgradeRefused) as caught:
+        _shared_migrate(shared)
+    assert caught.value.override_problem == "ALREADY_USED", str(caught.value)
+    assert _schema(shared) == 61
+
+
+def test_an_interrupted_overridden_upgrade_continues_on_the_same_value(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The value names the upgrade as it was started (from-60-to-63); after
+    0061 applied and 0062 failed the catalogue is at 61, and the same value
+    still continues THAT upgrade (and nothing else)."""
+    from career_agent.storage import db as db_module
+
+    root = build_old_install(tmp_path, "split", before=60)
+    _, shared = _files(root)
+    monkeypatch.setenv(OVERRIDE_ENV, "from-60-to-63")
+    real = db_module.split_statements
+
+    def fail_on_0062(sql: str):  # noqa: ANN202
+        if "idx_job_input_revision_cover" in sql:
+            raise sqlite3.OperationalError("disk I/O error (test)")
+        return real(sql)
+
+    monkeypatch.setattr(db_module, "split_statements", fail_on_0062)
+    with pytest.raises(db_module.MigrationError):
+        _migrate_profile(root)
+    monkeypatch.setattr(db_module, "split_statements", real)
+    assert _schema(shared) == 61
+    _migrate_profile(root)
+    assert _schema(shared) == 63
+    upgrades = catalogue_gate.read_registry(_registry_file(root))["upgrades"]
+    assert [u["override_value"] for u in upgrades] == ["from-60-to-63", "from-60-to-63"]
+
+
+def test_a_persistent_variable_is_named_and_recorded(
+    split: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Saved with `setx` the variable is read by every later start; it is
+    still honoured for the one upgrade it names (it is how a shortcut user
+    overrides at all), and said loudly, with how to remove it."""
+    monkeypatch.setattr(catalogue_gate, "_persistent_override", lambda: "user")
+    monkeypatch.setenv(OVERRIDE_ENV, "from-61-to-63")
+    _migrate_profile(split)
+    err = capsys.readouterr().err
+    assert "SAVED in the Windows user environment" in err and "reg delete" in err
+    upgrade = catalogue_gate.read_registry(_registry_file(split))["upgrades"][-1]
+    assert upgrade["override"]["persistent"] == "user"
+
+
+def test_a_persistent_variable_left_behind_does_not_allow_the_next_upgrade(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The failure mode RC3 documented: `setx ...=1` stayed on for every
+    future upgrade. With the transition in the value, a saved value is inert
+    the moment its upgrade is done."""
+    from tests.integration.test_launch_upgrade_backup import migrations_up_to
+
+    root = build_old_install(tmp_path, "split", before=60)
+    _, shared = _files(root)
+    monkeypatch.setattr(catalogue_gate, "_persistent_override", lambda: "user")
+    monkeypatch.setenv(OVERRIDE_ENV, "from-60-to-61")
+    _shared_migrate(shared, migrations_up_to(tmp_path / "older", 61))  # this build: 60 -> 61
+    assert _schema(shared) == 61
+    capsys.readouterr()
+    with pytest.raises(CatalogueUpgradeRefused) as caught:  # the next build: 61 -> 63
+        _migrate_profile(root)
+    assert caught.value.override_problem == "OTHER_UPGRADE"
+    assert "SAVED in the Windows user environment" in capsys.readouterr().err
+    assert _schema(shared) == 61
+
+
+def test_a_value_set_where_a_backup_already_allows_says_it_was_not_needed(
+    split: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    protect_catalogue(split)
+    monkeypatch.setenv(OVERRIDE_ENV, "from-61-to-63")
+    _migrate_profile(split)
+    assert "set but was not needed" in capsys.readouterr().err
+    upgrade = catalogue_gate.read_registry(_registry_file(split))["upgrades"][-1]
+    assert upgrade["how"] == "BACKUP" and upgrade["override"]["used"] is False
+
+
+def test_the_override_never_passes_an_unreadable_or_busy_registry(
+    split: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    registry = _registry_file(split)
+    registry.parent.mkdir(parents=True, exist_ok=True)
+    registry.write_text("not json", encoding="utf-8")
+    monkeypatch.setenv(OVERRIDE_ENV, "from-61-to-63")
+    with pytest.raises(CatalogueUpgradeRefused) as caught:
+        _migrate_profile(split)
+    assert caught.value.code == "REGISTRY_UNREADABLE"
+    assert registry.read_text(encoding="utf-8") == "not json"

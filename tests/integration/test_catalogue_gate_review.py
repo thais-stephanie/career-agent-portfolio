@@ -197,7 +197,7 @@ def test_the_override_does_not_write_over_an_unreadable_registry(
     registry = split / "data" / "shared" / "catalogue-backups.json"
     registry.parent.mkdir(parents=True, exist_ok=True)
     registry.write_text("not json", encoding="utf-8")
-    monkeypatch.setenv(OVERRIDE_ENV, "1")
+    monkeypatch.setenv(OVERRIDE_ENV, "from-61-to-63")
     before = _snapshot(split)
     with pytest.raises(CatalogueUpgradeRefused) as caught:
         _migrate_profile(split)

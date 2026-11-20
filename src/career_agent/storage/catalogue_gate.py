@@ -51,9 +51,23 @@ fresh installation) and a catalogue with no postings. A one-file installation
 the automatic profile copy covers on the launcher's path.
 
 THE ONLY WAY PAST IT is the environment variable
-`CAREER_AGENT_ALLOW_CATALOGUE_UPGRADE_WITHOUT_BACKUP=1`, read at the moment of
-the upgrade. It is printed, and recorded as `OVERRIDDEN` with the time and the
-schema steps. There is no configuration key and no default that does this.
+`CAREER_AGENT_ALLOW_CATALOGUE_UPGRADE_WITHOUT_BACKUP`, read at the moment of
+the upgrade, set to the ONE upgrade it allows: `from-<step>-to-<step>`, the
+catalogue's schema step now and the step this build reaches (for example
+`from-61-to-63`). Any other value, RC3's `1` included, is a refusal that says
+which value was seen and why it did not count. A value that already allowed an
+upgrade of this catalogue that finished never allows another (a catalogue
+restored to that step and upgraded again needs a backup or a new decision),
+so a variable left behind, or saved in the Windows environment with `setx`,
+is inert once its upgrade is done. A saved variable is named on stderr and in
+the record. Every use is printed and recorded as `OVERRIDDEN` with the value,
+the time and the schema steps; a refusal records the value it did not honour.
+There is no configuration key and no default that does this, and nothing gets
+past an unreadable or busy registry, where it could not be recorded.
+
+THE REGISTRY LOCK. Every read-modify-write of the registry holds an operating
+system lock on `catalogue-backups.json.lock` (`registry_lock`), so two
+processes never write back copies that erase each other's records.
 """
 
 from __future__ import annotations
@@ -62,6 +76,7 @@ import contextlib
 import hashlib
 import json
 import os
+import re
 import sqlite3
 import sys
 import threading
@@ -77,6 +92,10 @@ from career_agent.storage.db import MigrationError
 
 REGISTRY_FILE = "catalogue-backups.json"
 OVERRIDE_ENV = "CAREER_AGENT_ALLOW_CATALOGUE_UPGRADE_WITHOUT_BACKUP"
+#: The only value the override takes: the ONE upgrade it allows, by the
+#: catalogue's schema step before it and the step it reaches, for example
+#: `from-61-to-63`. `1` (RC3) is no longer accepted.
+OVERRIDE_FORM = re.compile(r"^from-(\d+)-to-(\d+)$")
 #: How many refusals the registry keeps. They are a record for a person, not a log.
 KEEP_REFUSALS = 20
 #: The start of every refusal sentence. The desktop shortcut (no console)
@@ -116,9 +135,11 @@ class CatalogueUpgradeRefused(MigrationError):
     as it is now. `code` is stable (for tests and the registry); `str()` is
     the sentence a person reads."""
 
-    def __init__(self, code: str, message: str) -> None:
+    def __init__(self, code: str, message: str, override_problem: str | None = None) -> None:
         super().__init__(message)
         self.code = code
+        #: Why an override that was set did not count (`Override.problem`).
+        self.override_problem = override_problem
 
 
 @dataclass(frozen=True)
@@ -507,13 +528,25 @@ def _refuse(
     now: State,
     catalogue_file: Path,
     detail: str = "",
+    override: Override | None = None,
 ) -> CatalogueUpgradeRefused:
     """The refusal, recorded under the registry lock. Never written over an
     unreadable registry; a refusal that cannot be recorded (the lock is busy,
     the disk is full) still refuses, and says on stderr that it was not
     recorded."""
+    clause = override.explain() if override is not None else ""
+    if clause:
+        detail = f"{detail}; {clause}" if detail else clause
     message = _sentence(code, now, catalogue_file, detail)
-    entry = {"at": _now(), "code": code, "catalogue_id": now.catalogue_id, "schema": now.schema}
+    entry: dict[str, Any] = {
+        "at": _now(),
+        "code": code,
+        "catalogue_id": now.catalogue_id,
+        "schema": now.schema,
+    }
+    if override is not None and override.value is not None:
+        entry["override"] = override.audit()
+        sys.stderr.write(_persistent_note(override))
     try:
         with registry_lock(registry):
             data = read_registry(registry, strict=True)
@@ -525,7 +558,9 @@ def _refuse(
         sys.stderr.write(
             f"NOTE: this refusal ({code}) could not be recorded in {registry}: {exc}\n"
         )
-    return CatalogueUpgradeRefused(code, message)
+    return CatalogueUpgradeRefused(
+        code, message, override.problem if override is not None else None
+    )
 
 
 def _catalogue_file(conn: sqlite3.Connection) -> Path | None:
@@ -572,6 +607,150 @@ def _resume_candidate(
         if archive.is_file() and sha256_of(archive) == record.get("archive_sha256"):
             return record, changed_since
     return None, changed_since
+
+
+@dataclass(frozen=True)
+class Override:
+    """What the override variable says about THIS upgrade."""
+
+    value: str | None  # as set; None when not set (or set to nothing)
+    expected: str  # the value that would allow this upgrade, e.g. from-61-to-63
+    honoured: bool
+    #: Why a value that is set does not count: LEGACY_VALUE (`1`), MALFORMED,
+    #: OTHER_UPGRADE (names another transition) or ALREADY_USED (it already
+    #: allowed this upgrade of this catalogue once, and the upgrade finished).
+    problem: str | None
+    #: "user" or "machine" when the variable is saved in the Windows
+    #: environment (read by every later start, the desktop shortcut too).
+    persistent: str | None
+
+    def audit(self) -> dict[str, Any] | None:
+        if self.value is None:
+            return None
+        return {
+            "value": self.value,
+            "expected": self.expected,
+            "honoured": self.honoured,
+            "problem": self.problem,
+            "persistent": self.persistent,
+        }
+
+    def explain(self) -> str:
+        """The clause a refusal adds when a value was set and did not count."""
+        if self.value is None or self.honoured:
+            return ""
+        why = {
+            "LEGACY_VALUE": "`1` no longer counts",
+            "MALFORMED": "it is not of the form from-<step>-to-<step>",
+            "OTHER_UPGRADE": "it names another upgrade",
+            "ALREADY_USED": "it already allowed this upgrade once, and that upgrade finished",
+        }.get(self.problem or "", self.problem or "")
+        return (
+            f"{OVERRIDE_ENV} is set to '{self.value}', which was not used: {why}. An override "
+            f"names the one upgrade it allows; for this one it would be {self.expected}"
+        )
+
+
+def transition(now: State, pending: list[Any]) -> str:
+    """The upgrade this build would run, as the override names it."""
+    target = max((int(m.version) for m in pending), default=now.schema)
+    return f"from-{now.schema}-to-{target}"
+
+
+def _persistent_override() -> str | None:
+    """Whether the override is SAVED in the Windows environment (`setx`, System
+    Properties), where every later start reads it. Never on other systems."""
+    if sys.platform != "win32":
+        return None
+    import winreg
+
+    places = (
+        (winreg.HKEY_CURRENT_USER, r"Environment", "user"),
+        (
+            winreg.HKEY_LOCAL_MACHINE,
+            r"SYSTEM\CurrentControlSet\Control\Session Manager\Environment",
+            "machine",
+        ),
+    )
+    for hive, key, label in places:
+        try:
+            with winreg.OpenKey(hive, key) as opened:
+                winreg.QueryValueEx(opened, OVERRIDE_ENV)
+                return label
+        except OSError:
+            continue
+    return None
+
+
+def override_for(data: dict[str, Any] | None, now: State, pending: list[Any]) -> Override:
+    """Read the override for this upgrade, at the moment of the upgrade.
+
+    Honoured only when it names exactly this transition (or the transition of
+    an unfinished overridden upgrade of this catalogue that this attempt
+    continues), and only until an upgrade it allowed has finished: the same
+    value never allows a second upgrade, even of a catalogue restored to the
+    step it names. Never honoured without a registry to record it in."""
+    raw = os.environ.get(OVERRIDE_ENV)
+    value = raw if raw else None
+    expected = transition(now, pending)
+    if value is None:
+        return Override(None, expected, False, None, None)
+    persistent = _persistent_override()
+    held = set(now.ledger)
+    changing = {str(m.version) for m in _changing(pending)}
+    mine = [
+        r
+        for r in (data or {}).get("upgrades", [])
+        if r.get("how") == "OVERRIDDEN"
+        and r.get("catalogue_id") == now.catalogue_id
+        and r.get("override_value") == value
+    ]
+
+    def continues(record: dict[str, Any]) -> bool:
+        start = set(record.get("from_ledger", {}))
+        planned = {str(v) for v in record.get("planned", [])}
+        return (
+            not record.get("finished_at")
+            and start <= held <= start | planned
+            and changing <= planned
+        )
+
+    continuing = any(continues(r) for r in mine)
+    problem: str | None = None
+    if value == "1":
+        problem = "LEGACY_VALUE"
+    elif not OVERRIDE_FORM.match(value):
+        problem = "MALFORMED"
+    elif value != expected and not continuing:
+        problem = "OTHER_UPGRADE"
+    elif not continuing and any(r.get("finished_at") for r in mine):
+        problem = "ALREADY_USED"
+    honoured = problem is None and data is not None
+    return Override(value, expected, honoured, problem, persistent)
+
+
+def _override_warning(override: Override, verdict: str, registry: Path) -> str:
+    text = (
+        f"WARNING: {OVERRIDE_ENV}={override.value}: the shared job catalogue is being upgraded "
+        f"WITHOUT a verified backup (refusal it overrides: {verdict}). This value allows "
+        f"this one upgrade ({override.expected}) and no other. Recorded in {registry}.\n"
+    )
+    return text + _persistent_note(override)
+
+
+def _persistent_note(override: Override) -> str:
+    if not override.persistent:
+        return ""
+    how = (
+        f"`reg delete HKCU\\Environment /v {OVERRIDE_ENV} /f`"
+        if override.persistent == "user"
+        else "System Properties > Environment Variables (as an administrator)"
+    )
+    return (
+        f"WARNING: {OVERRIDE_ENV} is SAVED in the Windows {override.persistent} environment, "
+        f"so every later start reads it, the desktop shortcut too. Remove it with {how}, "
+        "then open a new window.\n"
+    )
 
 
 def decide(
@@ -631,8 +810,9 @@ def check(conn: sqlite3.Connection, pending: list[Any]) -> None:
     profile) and `migrate()` afterwards agree."""
     verdict, _, now, catalogue_file = decide(conn, pending)  # hashes, outside the lock
     if catalogue_file is None:
-        if verdict.startswith("ALLOW") or os.environ.get(OVERRIDE_ENV) == "1":
+        if verdict.startswith("ALLOW"):
             return
+        # No folder, so no registry: an override could not be recorded.
         raise CatalogueUpgradeRefused(verdict, _sentence(verdict, now, Path("catalogue.db")))
     if verdict in ("ALLOW_NOTHING_TO_PROTECT", "ALLOW_EMPTY"):
         return  # decided from the catalogue alone; the registry plays no part
@@ -640,11 +820,12 @@ def check(conn: sqlite3.Connection, pending: list[Any]) -> None:
     try:
         with registry_lock(registry):
             verdict, _, now, _ = decide(conn, pending)
-            if verdict.startswith("ALLOW") or (
-                os.environ.get(OVERRIDE_ENV) == "1" and verdict != "REGISTRY_UNREADABLE"
-            ):
+            if verdict.startswith("ALLOW"):
                 return
-            raise _refuse(registry, verdict, now, catalogue_file)
+            override = override_for(_writable_registry(registry), now, pending)
+            if override.honoured and verdict != "REGISTRY_UNREADABLE":
+                return
+            raise _refuse(registry, verdict, now, catalogue_file, override=override)
     except RegistryBusy as exc:
         raise CatalogueUpgradeRefused(
             "REGISTRY_BUSY", _sentence("REGISTRY_BUSY", now, catalogue_file, str(exc))
@@ -701,6 +882,13 @@ def _authorise_locked(
         # Not even the override proceeds without a record it can write.
         raise _refuse(registry, "REGISTRY_UNREADABLE", now, catalogue_file or registry)
     data = maybe
+    override = override_for(data, now, pending)
+    if verdict.startswith("ALLOW") and override.value is not None:
+        sys.stderr.write(
+            f"NOTE: {OVERRIDE_ENV} is set but was not needed: this upgrade is allowed by "
+            f"{'its verified backup' if verdict != 'ALLOW_EMPTY' else 'an empty catalogue'}. "
+            "Remove the variable.\n" + _persistent_note(override)
+        )
     if verdict == "ALLOW_RESUMED" and record is not None:
         record_id = str(record["id"])
         for stored in data["upgrades"]:
@@ -709,14 +897,10 @@ def _authorise_locked(
         how = "RESUMED"
     else:
         if not verdict.startswith("ALLOW"):
-            if os.environ.get(OVERRIDE_ENV) != "1" or verdict == "REGISTRY_UNREADABLE":
-                raise _refuse(registry, verdict, now, catalogue_file or registry)
+            if not override.honoured or verdict == "REGISTRY_UNREADABLE":
+                raise _refuse(registry, verdict, now, catalogue_file or registry, override=override)
             how = "OVERRIDDEN"
-            sys.stderr.write(
-                f"WARNING: {OVERRIDE_ENV}=1: the shared job catalogue is being upgraded "
-                f"WITHOUT a verified backup (refusal it overrides: {verdict}). Recorded in "
-                f"{registry}.\n"
-            )
+            sys.stderr.write(_override_warning(override, verdict, registry))
         else:
             how = "EMPTY" if verdict == "ALLOW_EMPTY" else "BACKUP"
         record_id = f"upgrade-{_now()}-{len(data['upgrades']) + 1}-{os.urandom(3).hex()}"
@@ -726,6 +910,12 @@ def _authorise_locked(
                 "id": record_id,
                 "how": how,
                 "overrides": None if how != "OVERRIDDEN" else verdict,
+                "override_value": override.value if how == "OVERRIDDEN" else None,
+                "override": (
+                    None
+                    if override.value is None
+                    else {**(override.audit() or {}), "used": how == "OVERRIDDEN"}
+                ),
                 "catalogue_id": now.catalogue_id,
                 "from_schema": now.schema,
                 "from_ledger": now.ledger,

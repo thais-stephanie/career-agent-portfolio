@@ -161,7 +161,7 @@ def test_a_backup_from_another_schema_step_does_not_authorise(tmp_path: Path) ->
     protect_catalogue(root)  # at 60
     _, shared = _files(root)
     # The catalogue then moved to 61 by another route (an override, recorded).
-    os.environ[OVERRIDE_ENV] = "1"
+    os.environ[OVERRIDE_ENV] = "from-60-to-61"
     try:
         conn = connect(shared)
         try:
@@ -277,14 +277,14 @@ def test_an_interrupted_upgrade_whose_backup_is_gone_is_refused(
 def test_the_override_is_explicit_printed_and_recorded(
     split: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    monkeypatch.setenv(OVERRIDE_ENV, "1")
+    monkeypatch.setenv(OVERRIDE_ENV, "from-61-to-63")
     _migrate_profile(split)
     assert "WITHOUT a verified backup" in capsys.readouterr().err
     upgrade = _registry(split)["upgrades"][-1]
     assert upgrade["how"] == "OVERRIDDEN" and upgrade["overrides"] == "NO_BACKUP"
 
 
-@pytest.mark.parametrize("value", ["0", "true", "yes", ""])
+@pytest.mark.parametrize("value", ["0", "true", "yes", "", "1"])
 def test_only_the_exact_override_value_counts(
     split: Path, monkeypatch: pytest.MonkeyPatch, value: str
 ) -> None:
