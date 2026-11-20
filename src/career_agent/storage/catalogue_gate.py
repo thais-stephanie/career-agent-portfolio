@@ -791,7 +791,10 @@ def override_for(data: dict[str, Any] | None, now: State, pending: list[Any]) ->
         problem = "MALFORMED"
     elif value != expected and not continuing:
         problem = "OTHER_UPGRADE"
-    elif not continuing and any(r.get("finished_at") for r in mine):
+    elif any(r.get("finished_at") for r in mine):
+        # Single use, even when an older attempt of the same value was left
+        # unfinished (interrupted, then continued by a new record): once an
+        # upgrade it allowed finished, that value never allows another.
         problem = "ALREADY_USED"
     honoured = problem is None and data is not None
     return Override(value, expected, honoured, problem, persistent)
@@ -1067,6 +1070,55 @@ def record_step(authorisation: Authorisation | None) -> None:
     if authorisation is None or authorisation.expected is None:
         return
     _update_record(authorisation, last_state=authorisation.expected)
+
+
+def settle(conn: sqlite3.Connection) -> None:
+    """Mark finished every unfinished upgrade record of this catalogue whose
+    planned steps are all in its ledger now. Called by `migrate()` when it had
+    no authorisation of its own to finish: the last steps of an interrupted
+    upgrade can change nothing in the catalogue (a profile-scoped step only
+    adds a ledger row here), so they run with no record, and without this the
+    record they complete would stay unfinished and keep allowing its override
+    value. Reads the registry without the lock and writes only when there is
+    something to mark; a failure is said on stderr and changes nothing."""
+    catalogue_file = _catalogue_file(conn)
+    if catalogue_file is None:
+        return
+    registry = registry_path(catalogue_file)
+    if not registry.is_file() or not _has_table(conn, "schema_migration"):
+        return
+    # The identity and the ledger only: no posting count on this path, which
+    # every command that opens the catalogue takes.
+    catalogue_id = None
+    if _has_table(conn, "catalogue_identity"):
+        row = conn.execute(
+            "SELECT catalogue_id FROM main.catalogue_identity WHERE id = 'singleton'"
+        ).fetchone()
+        catalogue_id = str(row[0]) if row else None
+    ledger = {str(int(r[0])) for r in conn.execute("SELECT version FROM main.schema_migration")}
+
+    def done(record: dict[str, Any]) -> bool:
+        return (
+            not record.get("finished_at")
+            and record.get("catalogue_id") == catalogue_id
+            and {str(v) for v in record.get("planned", [])} <= ledger
+        )
+
+    try:
+        if not any(done(r) for r in read_registry(registry, strict=True)["upgrades"]):
+            return
+        with registry_lock(registry):
+            data = read_registry(registry, strict=True)
+            stamp = _now()
+            for record in data["upgrades"]:
+                if done(record):
+                    record["finished_at"] = stamp
+                    record["settled"] = True
+            _write_registry(registry, data)
+    except (RegistryError, OSError) as exc:
+        sys.stderr.write(
+            f"NOTE: finished catalogue upgrade records in {registry} could not be marked ({exc}).\n"
+        )
 
 
 def finish(authorisation: Authorisation | None) -> None:

@@ -364,6 +364,10 @@ def migrate(conn: sqlite3.Connection, directory: Path = MIGRATIONS_DIR) -> list[
         from career_agent.storage import catalogue_gate
 
         catalogue_gate.finish(authorisation)
+    elif side == "catalogue":
+        from career_agent.storage import catalogue_gate
+
+        catalogue_gate.settle(conn)
     return applied
 
 
