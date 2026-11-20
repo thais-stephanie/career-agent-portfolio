@@ -29,7 +29,21 @@ RESUMING. A catalogue upgrade authorised by a backup is recorded before its
 first statement and marked finished after its last. If it stops in between
 (a failure, a closed window), the next attempt may continue it on the same
 authority, but only while the backup that authorised it still verifies, and
-only while the catalogue holds that upgrade's own steps and nothing else.
+only while the catalogue holds that upgrade's own steps and nothing else:
+its ledger, postings count and population counter must be exactly what the
+upgrade's last completed step recorded (`last_state`).
+
+UNDER THE WRITE LOCK. The decision is read without the write lock, and an
+upgrade of a large catalogue can wait up to a minute for it. So every step
+confirms, inside its own `BEGIN IMMEDIATE` transaction and before its first
+statement, that the catalogue is still exactly what was decided (or what the
+previous step left); a write by another process in between is a refusal and
+the step is rolled back.
+
+THE REGISTRY. A `catalogue-backups.json` that exists and cannot be read is a
+refusal, and is never overwritten by one: reading it as empty would erase
+every registered backup and the record of every upgrade. A new backup moves
+an unreadable file aside (`.unreadable-<time>`) before it starts a new one.
 
 EXEMPT, because there is nothing to lose: a catalogue with no ledger yet (a
 fresh installation) and a catalogue with no postings. A one-file installation
@@ -62,6 +76,13 @@ REGISTRY_FILE = "catalogue-backups.json"
 OVERRIDE_ENV = "CAREER_AGENT_ALLOW_CATALOGUE_UPGRADE_WITHOUT_BACKUP"
 #: How many refusals the registry keeps. They are a record for a person, not a log.
 KEEP_REFUSALS = 20
+#: The start of every refusal sentence. The desktop shortcut (no console)
+#: looks for it in its log to say WHY it could not start.
+REFUSAL_MARKER = "The shared job catalogue was NOT upgraded"
+
+
+class RegistryUnreadable(Exception):
+    """`catalogue-backups.json` exists and could not be read as a registry."""
 
 
 class CatalogueUpgradeRefused(MigrationError):
@@ -97,13 +118,16 @@ class State:
         }
 
 
-@dataclass(frozen=True)
+@dataclass
 class Authorisation:
     """Why this catalogue upgrade may go ahead, as recorded."""
 
     how: str  # BACKUP, RESUMED, OVERRIDDEN, EMPTY
     record_id: str
     registry: Path
+    #: What the catalogue must hold at the start of the next step
+    #: (`_footprint`); None for an override, which checks nothing.
+    expected: dict[str, Any] | None = None
 
 
 def _has_table(conn: sqlite3.Connection, name: str) -> bool:
@@ -141,28 +165,78 @@ def state_of(conn: sqlite3.Connection) -> State:
     return State(catalogue_id, ledger, population, jobs)
 
 
+def _footprint(state: State) -> dict[str, Any]:
+    """The part of a state that a write by anyone else would move."""
+    return {
+        "ledger": dict(state.ledger),
+        "jobs": state.jobs,
+        "population_revision": state.population_revision,
+    }
+
+
 def registry_path(catalogue_file: Path) -> Path:
     return Path(catalogue_file).parent / REGISTRY_FILE
 
 
-def read_registry(path: Path) -> dict[str, Any]:
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-        if isinstance(data, dict):
-            data.setdefault("backups", [])
-            data.setdefault("upgrades", [])
-            data.setdefault("refusals", [])
-            return data
-    except (OSError, ValueError):
-        pass
+def _empty_registry() -> dict[str, Any]:
     return {"version": 1, "backups": [], "upgrades": [], "refusals": []}
 
 
+def read_registry(path: Path, *, strict: bool = False) -> dict[str, Any]:
+    """The registry. A MISSING file is an empty registry. A file that exists
+    and cannot be read raises `RegistryUnreadable` when `strict`, and reads as
+    empty otherwise (for display only: never write what that returns)."""
+    try:
+        text = path.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return _empty_registry()
+    except OSError as exc:
+        if strict:
+            raise RegistryUnreadable(f"{path}: {exc}") from exc
+        return _empty_registry()
+    try:
+        data = json.loads(text)
+    except ValueError as exc:
+        if strict:
+            raise RegistryUnreadable(f"{path}: not valid JSON ({exc})") from exc
+        return _empty_registry()
+    if not isinstance(data, dict) or not all(
+        isinstance(data.get(k, []), list) for k in ("backups", "upgrades", "refusals")
+    ):
+        if strict:
+            raise RegistryUnreadable(f"{path}: not a catalogue backup registry")
+        return _empty_registry()
+    data.setdefault("backups", [])
+    data.setdefault("upgrades", [])
+    data.setdefault("refusals", [])
+    return data
+
+
 def _write_registry(path: Path, data: dict[str, Any]) -> None:
+    """Write the whole registry atomically: a temporary file of this process's
+    own (two writers never share one), flushed to disk, then renamed over.
+    Windows refuses a rename onto a file another process has open for a
+    moment, so the rename is retried briefly before it fails."""
+    import time
+
     path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = path.with_name(path.name + ".tmp")
-    temporary.write_text(json.dumps(data, indent=2, sort_keys=True), encoding="utf-8")
-    os.replace(temporary, path)
+    temporary = path.with_name(f"{path.name}.{os.getpid()}.{os.urandom(4).hex()}.tmp")
+    try:
+        with temporary.open("w", encoding="utf-8") as handle:
+            handle.write(json.dumps(data, indent=2, sort_keys=True))
+            handle.flush()
+            os.fsync(handle.fileno())
+        for attempt in range(5):
+            try:
+                os.replace(temporary, path)
+                break
+            except PermissionError:
+                if attempt == 4:
+                    raise
+                time.sleep(0.05 * (attempt + 1))
+    finally:
+        with contextlib.suppress(OSError):
+            temporary.unlink()
 
 
 def _now() -> str:
@@ -192,7 +266,12 @@ def register_backup(catalogue_file: Path, archive: Path, snapshot_state: State) 
     Called only after the archive read back and its database passed
     `quick_check`; `snapshot_state` is read from that verified snapshot."""
     path = registry_path(catalogue_file)
-    data = read_registry(path)
+    try:
+        data = read_registry(path, strict=True)
+    except RegistryUnreadable:
+        # Kept, never overwritten: it may hold the record of earlier upgrades.
+        path.replace(path.with_name(f"{path.name}.unreadable-{_now().replace(':', '')}"))
+        data = _empty_registry()
     archive = Path(archive).resolve()
     entry = {
         "archive": str(archive),
@@ -273,18 +352,37 @@ def _sentence(code: str, now: State, catalogue_file: Path, detail: str = "") -> 
         ),
         "NOT_VERIFIED": "the registered backup was never verified",
         "AUDIT_UNWRITABLE": "the upgrade could not be recorded before it started",
+        "RESUME_STATE_CHANGED": (
+            "an interrupted upgrade cannot continue on its backup, because the "
+            "catalogue changed after it stopped (postings were written since); "
+            "make a new backup of the catalogue as it is now"
+        ),
+        "REGISTRY_UNREADABLE": (
+            "the record of catalogue backups (catalogue-backups.json beside the "
+            "catalogue) exists and could not be read, so no backup can be confirmed; "
+            "it was left as it is. Making a new backup keeps it aside and starts a "
+            "new record"
+        ),
     }.get(code, code)
     return (
-        f"The shared job catalogue was NOT upgraded and nothing was changed: {why}"
+        f"{REFUSAL_MARKER} and nothing was changed: {why}"
         f"{(' (' + detail + ')') if detail else ''}. This version changes the catalogue "
         f"at {catalogue_file}, and Career Agent does not copy it on its own. {how}"
     )
 
 
 def _refuse(
-    registry: Path, data: dict[str, Any], code: str, now: State, catalogue_file: Path, detail=""
+    registry: Path,
+    data: dict[str, Any] | None,
+    code: str,
+    now: State,
+    catalogue_file: Path,
+    detail: str = "",
 ) -> CatalogueUpgradeRefused:
     message = _sentence(code, now, catalogue_file, detail)
+    if data is None:
+        # The registry could not be read: a refusal never overwrites it.
+        return CatalogueUpgradeRefused(code, message)
     data["refusals"] = [
         *data["refusals"][-(KEEP_REFUSALS - 1) :],
         {"at": _now(), "code": code, "catalogue_id": now.catalogue_id, "schema": now.schema},
@@ -305,8 +403,18 @@ def _catalogue_file(conn: sqlite3.Connection) -> Path | None:
 def _resumable(data: dict[str, Any], now: State, changing: list[Any]) -> dict[str, Any] | None:
     """An unfinished upgrade of this catalogue authorised by a backup that
     still verifies, whose own steps are all this catalogue holds beyond where
-    it started."""
+    it started, and after whose last completed step nothing else wrote."""
+    record, _ = _resume_candidate(data, now, changing)
+    return record
+
+
+def _resume_candidate(
+    data: dict[str, Any], now: State, changing: list[Any]
+) -> tuple[dict[str, Any] | None, bool]:
+    """(the record that may resume, whether one was REFUSED because the
+    catalogue changed after the interrupted upgrade's last step)."""
     held = set(now.ledger)
+    changed_since = False
     for record in reversed(data["upgrades"]):
         if (
             record.get("finished_at")
@@ -320,10 +428,15 @@ def _resumable(data: dict[str, Any], now: State, changing: list[Any]) -> dict[st
             continue
         if not {str(m.version) for m in changing} <= planned:
             continue
+        if record.get("last_state") != _footprint(now):
+            # Written by someone else after the upgrade stopped (or the step
+            # that stopped it could not be recorded): not the same authority.
+            changed_since = True
+            continue
         archive = Path(str(record.get("archive", "")))
         if archive.is_file() and sha256_of(archive) == record.get("archive_sha256"):
-            return record
-    return None
+            return record, changed_since
+    return None, changed_since
 
 
 def decide(
@@ -340,20 +453,16 @@ def decide(
         return "ALLOW_EMPTY", None, now, catalogue_file
     if catalogue_file is None:
         return "NO_BACKUP", None, now, catalogue_file
-    data = read_registry(registry_path(catalogue_file))
+    try:
+        data = read_registry(registry_path(catalogue_file), strict=True)
+    except RegistryUnreadable:
+        return "REGISTRY_UNREADABLE", None, now, catalogue_file
+    resumed, changed_since = _resume_candidate(data, now, changing)
     backups = data["backups"]
     if not backups:
-        resumed = _resumable(data, now, changing)
-        return (
-            ("ALLOW_RESUMED", resumed, now, catalogue_file)
-            if resumed
-            else (
-                "NO_BACKUP",
-                None,
-                now,
-                catalogue_file,
-            )
-        )
+        if resumed:
+            return "ALLOW_RESUMED", resumed, now, catalogue_file
+        return ("RESUME_STATE_CHANGED" if changed_since else "NO_BACKUP"), None, now, catalogue_file
     same_id = [b for b in backups if b.get("catalogue_id") == now.catalogue_id]
     same_ledger = [b for b in same_id if b.get("ledger") == now.ledger]
     same_state = [
@@ -366,9 +475,10 @@ def decide(
         problem = _backup_problem(entry, now)
         if problem is None:
             return "ALLOW_BACKUP", entry, now, catalogue_file
-    resumed = _resumable(data, now, changing)
     if resumed:
         return "ALLOW_RESUMED", resumed, now, catalogue_file
+    if changed_since:
+        return "RESUME_STATE_CHANGED", None, now, catalogue_file
     if problem:
         return problem, None, now, catalogue_file
     if not same_id:
@@ -385,12 +495,23 @@ def check(conn: sqlite3.Connection, pending: list[Any]) -> None:
     so a caller that checks first (the profile host, before it copies the
     profile) and `migrate()` afterwards agree."""
     verdict, _, now, catalogue_file = decide(conn, pending)
-    if verdict.startswith("ALLOW") or os.environ.get(OVERRIDE_ENV) == "1":
+    if verdict.startswith("ALLOW") or (
+        os.environ.get(OVERRIDE_ENV) == "1" and verdict != "REGISTRY_UNREADABLE"
+    ):
         return
     if catalogue_file is None:
         raise CatalogueUpgradeRefused(verdict, _sentence(verdict, now, Path("catalogue.db")))
     registry = registry_path(catalogue_file)
-    raise _refuse(registry, read_registry(registry), verdict, now, catalogue_file)
+    raise _refuse(registry, _writable_registry(registry), verdict, now, catalogue_file)
+
+
+def _writable_registry(registry: Path) -> dict[str, Any] | None:
+    """The registry to add to, or None when it exists and cannot be read
+    (then nothing may be written over it)."""
+    try:
+        return read_registry(registry, strict=True)
+    except RegistryUnreadable:
+        return None
 
 
 def authorise(conn: sqlite3.Connection, pending: list[Any]) -> Authorisation | None:
@@ -402,7 +523,12 @@ def authorise(conn: sqlite3.Connection, pending: list[Any]) -> Authorisation | N
         return None
     assert catalogue_file is not None or verdict != "ALLOW_BACKUP"
     registry = registry_path(catalogue_file) if catalogue_file else Path(REGISTRY_FILE)
-    data = read_registry(registry)
+    maybe = _writable_registry(registry)
+    if maybe is None:
+        # Not even the override proceeds without a record it can write.
+        raise _refuse(registry, None, "REGISTRY_UNREADABLE", now, catalogue_file or registry)
+    data = maybe
+    footprint = _footprint(now)
     if verdict == "ALLOW_RESUMED" and record is not None:
         record_id = str(record["id"])
         for stored in data["upgrades"]:
@@ -411,7 +537,7 @@ def authorise(conn: sqlite3.Connection, pending: list[Any]) -> Authorisation | N
         how = "RESUMED"
     else:
         if not verdict.startswith("ALLOW"):
-            if os.environ.get(OVERRIDE_ENV) != "1":
+            if os.environ.get(OVERRIDE_ENV) != "1" or verdict == "REGISTRY_UNREADABLE":
                 raise _refuse(registry, data, verdict, now, catalogue_file or registry)
             how = "OVERRIDDEN"
             sys.stderr.write(
@@ -431,6 +557,8 @@ def authorise(conn: sqlite3.Connection, pending: list[Any]) -> Authorisation | N
                 "catalogue_id": now.catalogue_id,
                 "from_schema": now.schema,
                 "from_ledger": now.ledger,
+                "from_state": footprint,
+                "last_state": footprint,
                 "planned": [m.version for m in pending],
                 "changes": [m.version for m in changing],
                 "archive": (record or {}).get("archive"),
@@ -448,17 +576,66 @@ def authorise(conn: sqlite3.Connection, pending: list[Any]) -> Authorisation | N
         raise CatalogueUpgradeRefused(
             "AUDIT_UNWRITABLE", _sentence("AUDIT_UNWRITABLE", now, registry, str(exc))
         ) from exc
-    return Authorisation(how=how, record_id=record_id, registry=registry)
+    return Authorisation(
+        how=how,
+        record_id=record_id,
+        registry=registry,
+        expected=None if how == "OVERRIDDEN" else footprint,
+    )
+
+
+def confirm(conn: sqlite3.Connection, authorisation: Authorisation | None) -> None:
+    """Inside a step's write transaction, before its first statement: the
+    catalogue must still be what was decided (or what the previous step left).
+    A write by another process in between raises, and the caller's
+    transaction rolls back."""
+    if authorisation is None or authorisation.expected is None:
+        return
+    now = state_of(conn)
+    if _footprint(now) != authorisation.expected:
+        catalogue_file = _catalogue_file(conn) or authorisation.registry
+        raise _refuse(
+            authorisation.registry,
+            _writable_registry(authorisation.registry),
+            "STATE_CHANGED",
+            now,
+            catalogue_file,
+            "another program wrote to it while the upgrade was starting",
+        )
+
+
+def stepped(conn: sqlite3.Connection, authorisation: Authorisation | None) -> None:
+    """Inside a step's write transaction, after its ledger row: what the next
+    step must find. Read under the lock, so nobody else's write is in it."""
+    if authorisation is None or authorisation.expected is None:
+        return
+    authorisation.expected = _footprint(state_of(conn))
+
+
+def _update_record(authorisation: Authorisation, **fields: Any) -> None:
+    try:
+        data = read_registry(authorisation.registry, strict=True)
+    except RegistryUnreadable:
+        return  # never overwritten; an unrecorded step only refuses a resume
+    for record in data["upgrades"]:
+        if record.get("id") == authorisation.record_id:
+            record.update(fields)
+    with contextlib.suppress(OSError):
+        _write_registry(authorisation.registry, data)
+
+
+def record_step(authorisation: Authorisation | None) -> None:
+    """After a step committed: remember what it left, so that a resume can
+    tell the catalogue as this upgrade left it from a catalogue someone wrote
+    to since. A failure to record only makes a later resume refuse."""
+    if authorisation is None or authorisation.expected is None:
+        return
+    _update_record(authorisation, last_state=authorisation.expected)
 
 
 def finish(authorisation: Authorisation | None) -> None:
     """Mark the recorded upgrade finished, after its last statement."""
     if authorisation is None:
         return
-    data = read_registry(authorisation.registry)
-    for record in data["upgrades"]:
-        if record.get("id") == authorisation.record_id:
-            record["finished_at"] = _now()
     # Finished is a convenience: an unfinished record only allows a resume.
-    with contextlib.suppress(OSError):
-        _write_registry(authorisation.registry, data)
+    _update_record(authorisation, finished_at=_now())

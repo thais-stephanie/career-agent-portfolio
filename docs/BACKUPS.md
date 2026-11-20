@@ -108,9 +108,23 @@ and every start after the upgrade.
 **An interrupted upgrade resumes.** Each upgrade is recorded in the registry
 before its first step and marked finished after its last. If it stops in the
 middle (power cut, closed window), the next start continues it on the same
-backup, as long as that archive still verifies and the catalogue holds only
-steps from the same upgrade. If the archive is gone, it is refused like any
-other.
+backup, as long as that archive still verifies, the catalogue holds only
+steps from the same upgrade, and nothing else wrote to the catalogue after the
+last step that finished. If the archive is gone, or another program wrote
+postings in between, it is refused: make a new backup of the catalogue as it is
+now, and the upgrade continues from where it stopped.
+
+**Each step checks under the write lock.** The decision is read before the
+upgrade takes the catalogue's write lock, and a large catalogue can wait up to
+a minute for it. So every step confirms, inside its own transaction and before
+its first statement, that the catalogue is still exactly what was decided; a
+write by another program in between refuses the upgrade and rolls that step
+back.
+
+**The registry is never written over when it cannot be read.** If
+`catalogue-backups.json` exists and is damaged, the upgrade is refused and the
+file is left as it is. The next `backup --catalogue` moves it aside as
+`catalogue-backups.json.unreadable-<time>` and starts a new record.
 
 **The override is explicit.** `CAREER_AGENT_ALLOW_CATALOGUE_UPGRADE_WITHOUT_BACKUP=1`
 (exactly `1`) lets an upgrade run without a backup. It prints a warning and is

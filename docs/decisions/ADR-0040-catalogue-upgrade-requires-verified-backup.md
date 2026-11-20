@@ -37,7 +37,14 @@ in `docs/INSTALL.md` that nothing enforced.
    registered and does not count.
 5. Every upgrade is recorded before its first step and finished after its
    last. An unfinished upgrade resumes on the same backup if its archive
-   still verifies and the catalogue holds only steps from that upgrade.
+   still verifies, the catalogue holds only steps from that upgrade, and its
+   ledger, postings count and population counter are exactly what the last
+   completed step recorded (`last_state`, independent review 2026-11-20).
+   Every step also re-reads that state inside its own `BEGIN IMMEDIATE`
+   transaction before its first statement and refuses (`STATE_CHANGED`) if
+   another process wrote since the decision or the previous step.
+   A registry that exists and cannot be read is a refusal
+   (`REGISTRY_UNREADABLE`), never overwritten, and not passed by the override.
 6. The launcher's profile host runs the same check read-only before it
    copies the profile, so a refused start makes no profile copy either. The
    Typer app turns the refusal into a red sentence and exit code 3.

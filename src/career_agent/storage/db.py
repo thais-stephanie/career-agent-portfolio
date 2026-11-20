@@ -343,15 +343,23 @@ def migrate(conn: sqlite3.Connection, directory: Path = MIGRATIONS_DIR) -> list[
         runs = side == "single" or migration.scope is None or migration.scope == side
         try:
             with transaction(conn):
+                if authorisation is not None:
+                    # Under the write lock: nobody wrote since the decision
+                    # (or since the previous step). Raises and rolls back.
+                    catalogue_gate.confirm(conn, authorisation)
                 for statement in split_statements(migration.sql) if runs else ():
                     conn.execute(statement)
                 conn.execute(
                     "INSERT INTO schema_migration (version, name, applied_at) VALUES (?, ?, ?)",
                     (migration.version, migration.name, now_utc()),
                 )
+                if authorisation is not None:
+                    catalogue_gate.stepped(conn, authorisation)
         except sqlite3.Error as exc:
             raise MigrationError(f"migration {migration.path.name} failed: {exc}") from exc
         applied.append(migration)
+        if authorisation is not None:
+            catalogue_gate.record_step(authorisation)
     if authorisation is not None:
         from career_agent.storage import catalogue_gate
 
