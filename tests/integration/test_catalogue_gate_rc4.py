@@ -443,3 +443,132 @@ def test_the_override_never_passes_an_unreadable_or_busy_registry(
         _migrate_profile(split)
     assert caught.value.code == "REGISTRY_UNREADABLE"
     assert registry.read_text(encoding="utf-8") == "not json"
+
+
+# -- A4: what a backup must still hold ------------------------------------------
+
+_NOW = "2026-11-20T05:00:00Z"
+_IRREPLACEABLE = {
+    # an archived vendor payload: not fetchable again once the posting closes
+    "payload": (
+        "INSERT INTO job_provider_payload (id, job_id, provider, payload_hash, payload_json,"
+        " captured_at) SELECT 'p-new', job_id, provider, 'hash-new', payload_json, captured_at"
+        " FROM job_provider_payload LIMIT 1"
+    ),
+    # a sighting on another source (carries a hiring scope the board never states)
+    "sighting": (
+        "INSERT INTO job_discovery_source (id, job_id, source, external_id, matched_by,"
+        f" first_seen_at, last_seen_at, payload_json) SELECT 's-new', id, 'remotive', 'x',"
+        f" 'EMPLOYER_TITLE', '{_NOW}', '{_NOW}', '{{}}' FROM job LIMIT 1"
+    ),
+    # one observed Workable feed version (the time series the closing rule needs)
+    "workable read": (
+        "INSERT INTO workable_feed_read (id, seq, version, version_at, observed_at, outcome,"
+        " feed_unique, open_rows, present_rows, absent_rows, new_misses, reappeared,"
+        f" would_close) VALUES ('r1', 1, 'v1', '{_NOW}', '{_NOW}', 'BASELINE', 1, 1, 1, 0, 0,"
+        " 0, 0)"
+    ),
+    # a verified answer of the audit sample
+    "workable answer": (
+        "INSERT INTO workable_audit_sample (read_id, job_id, url, answer, attempts, requests)"
+        " VALUES ('r1', 'j1', 'https://example.invalid/j1', 'GONE', 1, 1)"
+    ),
+    # a model call (costs quota or money to repeat)
+    "model call": (
+        "INSERT INTO llm_call (id, cache_key, family, purpose, provider, model, prompt_version,"
+        " schema_version, structured_output, input_hash, cache_disposition, raw_output,"
+        " parsed_ok, validated_ok, attempt, runner, transport, created_at) VALUES ('c1', 'k',"
+        " 'f', 'p', 'google', 'm', 'v', 1, 'PLAIN_JSON', 'h', 'ACCEPTED', '{}', 1, 1, 1, 'FAKE',"
+        f" 'RESPONSE_RECEIVED', '{_NOW}')"
+    ),
+}
+_REBUILDABLE = {
+    # what `load-registry` writes: rebuilt from companies.yaml
+    "board": (
+        "INSERT INTO source_board (id, company_id, provider, board_identifier, active)"
+        " SELECT 'b-new', company_id, provider, 'another-board', 1 FROM source_board LIMIT 1"
+    ),
+    # how a collector last went: written again by the next run
+    "source health": (
+        "INSERT INTO source_health (source_key, last_attempt_at, last_outcome, updated_at)"
+        f" VALUES ('remotive', '{_NOW}', 'COMPLETE', '{_NOW}')"
+    ),
+    # a discovery walk's resumable state: walked again
+    "discovery lead": (
+        "INSERT INTO board_discovery_lead (id, index_source, employer_key, sample_url, outcome,"
+        f" first_seen_at, last_walked_at, times_walked) VALUES ('l1', 'remotesource', 'e',"
+        f" 'https://example.invalid/', 'NO_ORIGIN', '{_NOW}', '{_NOW}', 1)"
+    ),
+}
+
+
+def _write(shared: Path, sql: str) -> None:
+    raw = sqlite3.connect(shared)
+    raw.execute("PRAGMA foreign_keys = OFF")
+    raw.execute(sql)
+    raw.commit()
+    raw.close()
+
+
+@pytest.mark.parametrize("what", sorted(_IRREPLACEABLE))
+def test_a_backup_no_longer_authorises_once_irreplaceable_data_was_written(
+    split: Path, what: str
+) -> None:
+    """f113dcf compared postings and the population counter only, which no
+    write to these tables moves: the backup still authorised, and a restore
+    after a failed upgrade would have lost this row for good."""
+    _, shared = _files(split)
+    if what == "workable answer":
+        _write(shared, _IRREPLACEABLE["workable read"])
+    protect_catalogue(split)
+    _write(shared, _IRREPLACEABLE[what])
+    before = _snapshot(split)
+    with pytest.raises(CatalogueUpgradeRefused) as caught:
+        _migrate_profile(split)
+    assert caught.value.code == "STATE_CHANGED", str(caught.value)
+    assert _snapshot(split) == before
+
+
+@pytest.mark.parametrize("what", sorted(_REBUILDABLE))
+def test_rebuildable_public_data_does_not_cost_a_new_backup(split: Path, what: str) -> None:
+    _, shared = _files(split)
+    protect_catalogue(split)
+    _write(shared, _REBUILDABLE[what])
+    _migrate_profile(split)
+    assert _schema(shared) == 63
+
+
+def test_a_payload_written_between_the_decision_and_the_first_step_is_refused(
+    split: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _, shared = _files(split)
+    protect_catalogue(split)
+    real = catalogue_gate.authorise
+
+    def decided_then_written(conn, pending):  # noqa: ANN001, ANN202
+        granted = real(conn, pending)
+        _write(shared, _IRREPLACEABLE["payload"])
+        return granted
+
+    monkeypatch.setattr(catalogue_gate, "authorise", decided_then_written)
+    with pytest.raises(CatalogueUpgradeRefused) as caught:
+        _migrate_profile(split)
+    assert caught.value.code == "STATE_CHANGED"
+    assert _schema(shared) == 61
+
+
+def test_a_backup_registered_by_an_earlier_build_asks_for_a_new_one(split: Path) -> None:
+    """A registry entry without the wider state (RC3, f113dcf) cannot vouch
+    for what it never recorded."""
+    protect_catalogue(split)
+    registry = _registry_file(split)
+    data = json.loads(registry.read_text(encoding="utf-8"))
+    for entry in data["backups"]:
+        entry.pop("input_revision"), entry.pop("marks")
+    registry.write_text(json.dumps(data), encoding="utf-8")
+    with pytest.raises(CatalogueUpgradeRefused) as caught:
+        _migrate_profile(split)
+    assert caught.value.code == "STATE_CHANGED"
+    assert "registered by an earlier build" in str(caught.value)
+    protect_catalogue(split)
+    _migrate_profile(split)

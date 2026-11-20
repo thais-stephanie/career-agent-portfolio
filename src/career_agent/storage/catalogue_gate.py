@@ -83,7 +83,7 @@ import threading
 import time
 import zipfile
 from collections.abc import Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -144,12 +144,46 @@ class CatalogueUpgradeRefused(MigrationError):
 
 @dataclass(frozen=True)
 class State:
-    """What a backup must match: the catalogue as it is."""
+    """What a backup must match: the catalogue as it is.
+
+    WHAT IS COMPARED, AND WHY (A4 of the RC4 review). A backup stops
+    authorising as soon as the catalogue holds something a restore of it
+    would lose and that cannot be had back by collecting again:
+
+    * `jobs` and `population_revision`: every insert, update and delete on
+      `job` (trigger, 0035).
+    * `input_revision`: `compute_revision.revision`, which the 0035 triggers
+      advance on a new posting, a changed posting, a NEW ARCHIVED PAYLOAD
+      (`job_provider_payload`), a new or refreshed SIGHTING
+      (`job_discovery_source`) and an employer rename. A payload or sighting
+      of a posting that has closed since cannot be fetched again. Same
+      singleton row as the population counter: no extra page.
+    * `marks`, high-water marks of append-only tables whose rows record
+      something that happened once: `workable_feed_read` (each observed
+      Workable feed version, the time series the closing decision needs
+      seven days of), the ANSWERED rows of `workable_audit_sample` (the
+      verified answers that decision counts), and `llm_call` and
+      `fingerprint` (model calls, which cost quota or money to repeat).
+      `MAX(rowid)` is one b-tree descent; the answered count reads a table
+      of a few hundred sample rows.
+
+    NOT compared, on purpose: boards, companies and discovery leads
+    (`source_board`, `company`, `board_discovery_lead`: rebuilt from
+    `companies.yaml`, `load-registry` and a re-walk), page availability
+    (`job_availability`: checked again), run outcomes and walk order
+    (`source_health`, `source_slice_state`), and everything derived from the
+    postings (search index, features, dirty queue, `job_raw` by content
+    hash): rebuilt by the next collection or rescore. Invalidating on those
+    would make every `load-registry` cost a new 10 GB copy for nothing a
+    restore could lose.
+    """
 
     catalogue_id: str | None
     ledger: dict[str, str]
     population_revision: int | None
     jobs: int
+    input_revision: int | None = None
+    marks: dict[str, int] = field(default_factory=dict)
 
     @property
     def schema(self) -> int:
@@ -162,6 +196,8 @@ class State:
             "ledger": self.ledger,
             "population_revision": self.population_revision,
             "jobs": self.jobs,
+            "input_revision": self.input_revision,
+            "marks": dict(self.marks),
         }
 
 
@@ -200,16 +236,43 @@ def state_of(conn: sqlite3.Connection) -> State:
             str(int(r[0])): str(r[1])
             for r in conn.execute("SELECT version, name FROM main.schema_migration")
         }
-    population = None
+    population = revision = None
     if _has_table(conn, "compute_revision"):
         row = conn.execute(
-            "SELECT population_revision FROM main.compute_revision WHERE id = 'singleton'"
+            "SELECT population_revision, revision FROM main.compute_revision WHERE id = 'singleton'"
         ).fetchone()
-        population = int(row[0]) if row else None
+        if row:
+            population, revision = int(row[0]), int(row[1])
     jobs = 0
     if _has_table(conn, "job"):
         jobs = int(conn.execute("SELECT COUNT(*) FROM main.job").fetchone()[0])
-    return State(catalogue_id, ledger, population, jobs)
+    marks = {
+        name: int(conn.execute(sql).fetchone()[0])
+        for name, sql in _MARKS.items()
+        if _has_table(conn, name)
+    }
+    return State(catalogue_id, ledger, population, jobs, revision, marks)
+
+
+#: The append-only tables a backup must still hold (see `State`).
+_MARKS: dict[str, str] = {
+    "workable_feed_read": "SELECT COALESCE(MAX(rowid), 0) FROM main.workable_feed_read",
+    "workable_audit_sample": (
+        "SELECT COUNT(*) FROM main.workable_audit_sample WHERE answer IS NOT NULL"
+    ),
+    "llm_call": "SELECT COALESCE(MAX(rowid), 0) FROM main.llm_call",
+    "fingerprint": "SELECT COALESCE(MAX(rowid), 0) FROM main.fingerprint",
+}
+
+
+def _same_state(entry: dict[str, Any], now: State) -> bool:
+    """A registered backup holds the catalogue exactly as it is now."""
+    return (
+        entry.get("jobs") == now.jobs
+        and entry.get("population_revision") == now.population_revision
+        and entry.get("input_revision") == now.input_revision
+        and entry.get("marks") == now.marks
+    )
 
 
 def _footprint(state: State) -> dict[str, Any]:
@@ -218,6 +281,8 @@ def _footprint(state: State) -> dict[str, Any]:
         "ledger": dict(state.ledger),
         "jobs": state.jobs,
         "population_revision": state.population_revision,
+        "input_revision": state.input_revision,
+        "marks": dict(state.marks),
     }
 
 
@@ -484,8 +549,11 @@ def _sentence(code: str, now: State, catalogue_file: Path, detail: str = "") -> 
             "a backup from another step does not count"
         ),
         "STATE_CHANGED": (
-            "the catalogue changed after its last verified backup (postings were "
-            "written since), so that backup is not the catalogue as it is now"
+            "the catalogue changed after its last verified backup (postings, their "
+            "archived source data or their sightings, Workable observations or model "
+            "calls were written since, or the backup was registered by an earlier "
+            "build that did not record all of these), so that backup is not the "
+            "catalogue as it is now"
         ),
         "ARCHIVE_MISSING": "the verified backup's archive is no longer where it was made",
         "ARCHIVE_CHANGED": (
@@ -500,7 +568,7 @@ def _sentence(code: str, now: State, catalogue_file: Path, detail: str = "") -> 
         "AUDIT_UNWRITABLE": "the upgrade could not be recorded before it started",
         "RESUME_STATE_CHANGED": (
             "an interrupted upgrade cannot continue on its backup, because the "
-            "catalogue changed after it stopped (postings were written since); "
+            "catalogue changed after it stopped (something was written since); "
             "make a new backup of the catalogue as it is now"
         ),
         "REGISTRY_BUSY": (
@@ -779,11 +847,7 @@ def decide(
         return ("RESUME_STATE_CHANGED" if changed_since else "NO_BACKUP"), None, now, catalogue_file
     same_id = [b for b in backups if b.get("catalogue_id") == now.catalogue_id]
     same_ledger = [b for b in same_id if b.get("ledger") == now.ledger]
-    same_state = [
-        b
-        for b in same_ledger
-        if b.get("jobs") == now.jobs and b.get("population_revision") == now.population_revision
-    ]
+    same_state = [b for b in same_ledger if _same_state(b, now)]
     problem = None
     for entry in reversed(same_state):
         problem = _backup_problem(entry, now)
