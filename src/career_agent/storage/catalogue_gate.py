@@ -64,7 +64,10 @@ import json
 import os
 import sqlite3
 import sys
+import threading
+import time
 import zipfile
+from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -79,10 +82,21 @@ KEEP_REFUSALS = 20
 #: The start of every refusal sentence. The desktop shortcut (no console)
 #: looks for it in its log to say WHY it could not start.
 REFUSAL_MARKER = "The shared job catalogue was NOT upgraded"
+#: Beside the registry, never renamed or removed: the operating system lock on
+#: it is what serialises every read-modify-write of the registry.
+LOCK_SUFFIX = ".lock"
+#: How long a writer waits for another process's turn. Under the lock nothing
+#: slower than reading the registry, one archive manifest and a few rows of
+#: the catalogue happens (archives are hashed BEFORE the lock is taken).
+LOCK_TIMEOUT_SECONDS = 30.0
 
 
 class RegistryError(Exception):
     """The record of catalogue backups cannot be used right now."""
+
+
+class RegistryBusy(RegistryError):
+    """Another process held the registry lock for longer than the timeout."""
 
 
 class RegistryUnreadable(RegistryError):
@@ -226,8 +240,82 @@ def read_registry(path: Path, *, strict: bool = False) -> dict[str, Any]:
     return data
 
 
+_HELD = threading.local()
+
+
+def _os_lock(handle: Any) -> None:
+    handle.seek(0)
+    if sys.platform == "win32":
+        import msvcrt
+
+        msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+    else:
+        import fcntl
+
+        fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+
+def _os_unlock(handle: Any) -> None:
+    handle.seek(0)
+    if sys.platform == "win32":
+        import msvcrt
+
+        msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+    else:
+        import fcntl
+
+        fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+
+
+@contextlib.contextmanager
+def registry_lock(path: Path, timeout: float | None = None) -> Iterator[None]:
+    """Hold the registry for one read-modify-write, against every other
+    process and thread. Without it two writers that read the same registry
+    each write back their own copy, and one of them silently erases the
+    other's backup, upgrade, refusal or override record (measured on
+    f113dcf: about 100 of 120 concurrent registrations lost, exit code 0).
+
+    An operating system lock on a sidecar file (`catalogue-backups.json.lock`)
+    that is never renamed: released by the OS if the process dies, so it
+    never goes stale. Re-entrant within one thread. Waits up to
+    `LOCK_TIMEOUT_SECONDS`, then raises `RegistryBusy`: a writer either gets
+    its turn or fails in words, it never writes without it."""
+    key = str(Path(path).absolute())
+    held: set[str] = getattr(_HELD, "paths", None) or set()
+    _HELD.paths = held
+    if key in held:
+        yield
+        return
+    lock_file = Path(path).with_name(Path(path).name + LOCK_SUFFIX)
+    lock_file.parent.mkdir(parents=True, exist_ok=True)
+    handle = lock_file.open("a+b")
+    try:
+        deadline = time.monotonic() + (LOCK_TIMEOUT_SECONDS if timeout is None else timeout)
+        while True:
+            try:
+                _os_lock(handle)
+                break
+            except OSError as exc:
+                if time.monotonic() >= deadline:
+                    raise RegistryBusy(
+                        f"{path}: another Career Agent program held the record of catalogue "
+                        f"backups for more than {LOCK_TIMEOUT_SECONDS:g} s"
+                    ) from exc
+                time.sleep(0.02)
+        held.add(key)
+        try:
+            yield
+        finally:
+            held.discard(key)
+            with contextlib.suppress(OSError):
+                _os_unlock(handle)
+    finally:
+        handle.close()
+
+
 def _write_registry(path: Path, data: dict[str, Any]) -> None:
-    """Write the whole registry atomically: a temporary file of this process's
+    """Write the whole registry atomically (callers hold `registry_lock`): a
+    temporary file of this process's
     own (two writers never share one), flushed to disk, then renamed over.
     Windows refuses a rename onto a file another process has open for a
     moment, so the rename is retried briefly before it fails."""
@@ -291,6 +379,15 @@ def register_backup(catalogue_file: Path, archive: Path, snapshot_state: State) 
     Called only after the archive read back and its database passed
     `quick_check`; `snapshot_state` is read from that verified snapshot."""
     path = registry_path(catalogue_file)
+    archive = Path(archive).resolve()
+    digest = sha256_of(archive)  # before the lock: an archive can be large
+    with registry_lock(path):
+        return _register_locked(path, archive, digest, snapshot_state)
+
+
+def _register_locked(
+    path: Path, archive: Path, digest: str, snapshot_state: State
+) -> dict[str, Any]:
     try:
         data = read_registry(path, strict=True)
     except RegistryUnreadable as exc:
@@ -301,11 +398,10 @@ def register_backup(catalogue_file: Path, archive: Path, snapshot_state: State) 
         # Damaged: kept, never overwritten, under a name no later move reuses.
         _set_aside(path)
         data = _empty_registry()
-    archive = Path(archive).resolve()
     entry = {
         "archive": str(archive),
         "bytes": archive.stat().st_size,
-        "sha256": sha256_of(archive),
+        "sha256": digest,
         "created_at": _now(),
         "verified": True,
         **snapshot_state.as_dict(),
@@ -386,6 +482,11 @@ def _sentence(code: str, now: State, catalogue_file: Path, detail: str = "") -> 
             "catalogue changed after it stopped (postings were written since); "
             "make a new backup of the catalogue as it is now"
         ),
+        "REGISTRY_BUSY": (
+            "another Career Agent program was using the record of catalogue backups "
+            "(catalogue-backups.json) for too long; close the other Career Agent windows "
+            "and commands and try again"
+        ),
         "REGISTRY_UNREADABLE": (
             "the record of catalogue backups (catalogue-backups.json beside the "
             "catalogue) exists and could not be read, so no backup can be confirmed; "
@@ -402,23 +503,28 @@ def _sentence(code: str, now: State, catalogue_file: Path, detail: str = "") -> 
 
 def _refuse(
     registry: Path,
-    data: dict[str, Any] | None,
     code: str,
     now: State,
     catalogue_file: Path,
     detail: str = "",
 ) -> CatalogueUpgradeRefused:
+    """The refusal, recorded under the registry lock. Never written over an
+    unreadable registry; a refusal that cannot be recorded (the lock is busy,
+    the disk is full) still refuses, and says on stderr that it was not
+    recorded."""
     message = _sentence(code, now, catalogue_file, detail)
-    if data is None:
-        # The registry could not be read: a refusal never overwrites it.
-        return CatalogueUpgradeRefused(code, message)
-    data["refusals"] = [
-        *data["refusals"][-(KEEP_REFUSALS - 1) :],
-        {"at": _now(), "code": code, "catalogue_id": now.catalogue_id, "schema": now.schema},
-    ]
-    # A refusal must not fail for want of a record.
-    with contextlib.suppress(OSError):
-        _write_registry(registry, data)
+    entry = {"at": _now(), "code": code, "catalogue_id": now.catalogue_id, "schema": now.schema}
+    try:
+        with registry_lock(registry):
+            data = read_registry(registry, strict=True)
+            data["refusals"] = [*data["refusals"][-(KEEP_REFUSALS - 1) :], entry]
+            _write_registry(registry, data)
+    except RegistryUnreadable:
+        pass  # left exactly as it is; the sentence already says so
+    except (RegistryBusy, OSError) as exc:
+        sys.stderr.write(
+            f"NOTE: this refusal ({code}) could not be recorded in {registry}: {exc}\n"
+        )
     return CatalogueUpgradeRefused(code, message)
 
 
@@ -523,15 +629,26 @@ def check(conn: sqlite3.Connection, pending: list[Any]) -> None:
     Writes no database. The override is honoured here as in `authorise`,
     so a caller that checks first (the profile host, before it copies the
     profile) and `migrate()` afterwards agree."""
-    verdict, _, now, catalogue_file = decide(conn, pending)
-    if verdict.startswith("ALLOW") or (
-        os.environ.get(OVERRIDE_ENV) == "1" and verdict != "REGISTRY_UNREADABLE"
-    ):
-        return
+    verdict, _, now, catalogue_file = decide(conn, pending)  # hashes, outside the lock
     if catalogue_file is None:
+        if verdict.startswith("ALLOW") or os.environ.get(OVERRIDE_ENV) == "1":
+            return
         raise CatalogueUpgradeRefused(verdict, _sentence(verdict, now, Path("catalogue.db")))
+    if verdict in ("ALLOW_NOTHING_TO_PROTECT", "ALLOW_EMPTY"):
+        return  # decided from the catalogue alone; the registry plays no part
     registry = registry_path(catalogue_file)
-    raise _refuse(registry, _writable_registry(registry), verdict, now, catalogue_file)
+    try:
+        with registry_lock(registry):
+            verdict, _, now, _ = decide(conn, pending)
+            if verdict.startswith("ALLOW") or (
+                os.environ.get(OVERRIDE_ENV) == "1" and verdict != "REGISTRY_UNREADABLE"
+            ):
+                return
+            raise _refuse(registry, verdict, now, catalogue_file)
+    except RegistryBusy as exc:
+        raise CatalogueUpgradeRefused(
+            "REGISTRY_BUSY", _sentence("REGISTRY_BUSY", now, catalogue_file, str(exc))
+        ) from exc
 
 
 def _writable_registry(registry: Path) -> dict[str, Any] | None:
@@ -546,12 +663,33 @@ def _writable_registry(registry: Path) -> dict[str, Any] | None:
 def authorise(conn: sqlite3.Connection, pending: list[Any]) -> Authorisation | None:
     """Called by `migrate()` on a catalogue connection, before its first
     statement. Returns None when there is nothing to protect; otherwise
-    records the upgrade (or raises `CatalogueUpgradeRefused`)."""
+    records the upgrade (or raises `CatalogueUpgradeRefused`).
+
+    Decided twice: once outside the registry lock, which hashes any archive
+    (slow, and remembered), then again under it, which is the decision that
+    counts and is recorded in the same turn of the lock."""
+    verdict, _, now, catalogue_file = decide(conn, pending)
+    if verdict == "ALLOW_NOTHING_TO_PROTECT":
+        return None
+    registry = registry_path(catalogue_file) if catalogue_file else Path(REGISTRY_FILE)
+    try:
+        with registry_lock(registry):
+            return _authorise_locked(conn, pending, registry)
+    except RegistryBusy as exc:
+        if verdict == "ALLOW_EMPTY":
+            # Nothing to protect; the steps still confirm what was decided.
+            return Authorisation("EMPTY", "", registry, _footprint(now))
+        raise CatalogueUpgradeRefused(
+            "REGISTRY_BUSY", _sentence("REGISTRY_BUSY", now, catalogue_file or registry, str(exc))
+        ) from exc
+
+
+def _authorise_locked(
+    conn: sqlite3.Connection, pending: list[Any], registry: Path
+) -> Authorisation | None:
     verdict, record, now, catalogue_file = decide(conn, pending)
     if verdict == "ALLOW_NOTHING_TO_PROTECT":
         return None
-    assert catalogue_file is not None or verdict != "ALLOW_BACKUP"
-    registry = registry_path(catalogue_file) if catalogue_file else Path(REGISTRY_FILE)
     footprint = _footprint(now)
     maybe = _writable_registry(registry)
     if maybe is None and verdict == "ALLOW_EMPTY":
@@ -561,7 +699,7 @@ def authorise(conn: sqlite3.Connection, pending: list[Any]) -> Authorisation | N
         return Authorisation(how="EMPTY", record_id="", registry=registry, expected=footprint)
     if maybe is None:
         # Not even the override proceeds without a record it can write.
-        raise _refuse(registry, None, "REGISTRY_UNREADABLE", now, catalogue_file or registry)
+        raise _refuse(registry, "REGISTRY_UNREADABLE", now, catalogue_file or registry)
     data = maybe
     if verdict == "ALLOW_RESUMED" and record is not None:
         record_id = str(record["id"])
@@ -572,7 +710,7 @@ def authorise(conn: sqlite3.Connection, pending: list[Any]) -> Authorisation | N
     else:
         if not verdict.startswith("ALLOW"):
             if os.environ.get(OVERRIDE_ENV) != "1" or verdict == "REGISTRY_UNREADABLE":
-                raise _refuse(registry, data, verdict, now, catalogue_file or registry)
+                raise _refuse(registry, verdict, now, catalogue_file or registry)
             how = "OVERRIDDEN"
             sys.stderr.write(
                 f"WARNING: {OVERRIDE_ENV}=1: the shared job catalogue is being upgraded "
@@ -581,7 +719,7 @@ def authorise(conn: sqlite3.Connection, pending: list[Any]) -> Authorisation | N
             )
         else:
             how = "EMPTY" if verdict == "ALLOW_EMPTY" else "BACKUP"
-        record_id = f"upgrade-{_now()}-{len(data['upgrades']) + 1}"
+        record_id = f"upgrade-{_now()}-{len(data['upgrades']) + 1}-{os.urandom(3).hex()}"
         changing = _changing(pending)
         data["upgrades"].append(
             {
@@ -630,7 +768,6 @@ def confirm(conn: sqlite3.Connection, authorisation: Authorisation | None) -> No
         catalogue_file = _catalogue_file(conn) or authorisation.registry
         raise _refuse(
             authorisation.registry,
-            _writable_registry(authorisation.registry),
             "STATE_CHANGED",
             now,
             catalogue_file,
@@ -647,19 +784,26 @@ def stepped(conn: sqlite3.Connection, authorisation: Authorisation | None) -> No
 
 
 def _update_record(authorisation: Authorisation, **fields: Any) -> None:
+    """Update this upgrade's own record under the registry lock. A failure
+    (unreadable, busy, disk full) never rewrites the registry and only makes
+    a later resume refuse; it is said on stderr."""
+    if not authorisation.record_id:
+        return  # an EMPTY upgrade that could not be recorded
     try:
-        data = read_registry(authorisation.registry, strict=True)
-    except RegistryUnreadable:
-        return  # never overwritten; an unrecorded step only refuses a resume
-    found = False
-    for record in data["upgrades"]:
-        if authorisation.record_id and record.get("id") == authorisation.record_id:
-            record.update(fields)
-            found = True
-    if not found:
-        return  # nothing of ours to update: never rewrite someone else's record
-    with contextlib.suppress(OSError):
-        _write_registry(authorisation.registry, data)
+        with registry_lock(authorisation.registry):
+            data = read_registry(authorisation.registry, strict=True)
+            found = False
+            for record in data["upgrades"]:
+                if record.get("id") == authorisation.record_id:
+                    record.update(fields)
+                    found = True
+            if found:
+                _write_registry(authorisation.registry, data)
+    except (RegistryError, OSError) as exc:
+        sys.stderr.write(
+            f"NOTE: the catalogue upgrade record {authorisation.record_id} could not be "
+            f"updated ({exc}); a later resume will ask for a new backup.\n"
+        )
 
 
 def record_step(authorisation: Authorisation | None) -> None:

@@ -168,3 +168,90 @@ def test_a_registry_that_cannot_be_read_just_now_is_not_set_aside(
     monkeypatch.undo()
     assert registry.read_text(encoding="utf-8") == sound
     assert list(registry.parent.glob("*.unreadable-*")) == []
+
+
+# -- A2: one writer at a time, across processes --------------------------------
+
+_REGISTER_IN_A_PROCESS = """
+import sys, time
+from pathlib import Path
+from career_agent.storage import catalogue_gate as g
+root, n, k = Path(sys.argv[1]), int(sys.argv[2]), int(sys.argv[3])
+while not (root / "go").exists():
+    time.sleep(0.005)
+state = g.State("cat-1", {"61": "x"}, 1, 1)
+for i in range(k):
+    archive = root / f"a-{n}-{i}.zip"
+    archive.write_bytes(f"{n}-{i}".encode())
+    g.register_backup(root / "catalogue.db", archive, state)
+    g._refuse(root / g.REGISTRY_FILE, "NO_BACKUP", state, root / "catalogue.db")
+"""
+
+
+def test_concurrent_processes_never_lose_a_registry_update(tmp_path: Path) -> None:
+    """f113dcf: two processes that read the same registry each wrote back
+    their own copy, and one silently erased the other's records (about 100
+    of 120 registrations lost, every process exiting 0). Under the lock
+    every one survives, backups and refusals alike."""
+    import subprocess
+    import sys
+
+    processes, each = 6, 8
+    (tmp_path / "catalogue.db").write_bytes(b"")
+    running = [
+        subprocess.Popen(
+            [sys.executable, "-c", _REGISTER_IN_A_PROCESS, str(tmp_path), str(n), str(each)]
+        )
+        for n in range(processes)
+    ]
+    (tmp_path / "go").write_text("", encoding="utf-8")
+    assert [p.wait(timeout=180) for p in running] == [0] * processes
+    data = catalogue_gate.read_registry(tmp_path / catalogue_gate.REGISTRY_FILE, strict=True)
+    assert len(data["backups"]) == processes * each
+    assert len(data["refusals"]) == min(processes * each, catalogue_gate.KEEP_REFUSALS)
+    assert list(tmp_path.glob("*.tmp")) == []
+    assert (tmp_path / (catalogue_gate.REGISTRY_FILE + catalogue_gate.LOCK_SUFFIX)).exists()
+
+
+def test_a_held_registry_lock_refuses_in_words_and_changes_nothing(
+    split: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A writer that cannot get its turn fails as a refusal a person can
+    read; it never writes without the lock."""
+    import threading
+
+    protect_catalogue(split)
+    registry = _registry_file(split)
+    monkeypatch.setattr(catalogue_gate, "LOCK_TIMEOUT_SECONDS", 0.3)
+    holding, release = threading.Event(), threading.Event()
+
+    def another_writer() -> None:
+        with catalogue_gate.registry_lock(registry):
+            holding.set()
+            release.wait(10)
+
+    other = threading.Thread(target=another_writer)
+    other.start()
+    holding.wait(5)
+    try:
+        before = (_snapshot(split), registry.read_text(encoding="utf-8"))
+        with pytest.raises(CatalogueUpgradeRefused) as caught:
+            _migrate_profile(split)
+        assert caught.value.code == "REGISTRY_BUSY", str(caught.value)
+        assert catalogue_gate.REFUSAL_MARKER in str(caught.value)
+        assert (_snapshot(split), registry.read_text(encoding="utf-8")) == before
+    finally:
+        release.set()
+        other.join(10)
+    _migrate_profile(split)  # its turn, once the other writer is done
+    assert _schema(_files(split)[1]) == 63
+
+
+def test_the_registry_lock_is_re_entrant_in_one_thread(tmp_path: Path) -> None:
+    registry = tmp_path / catalogue_gate.REGISTRY_FILE
+    with (
+        catalogue_gate.registry_lock(registry, timeout=0.2),
+        catalogue_gate.registry_lock(registry, timeout=0.2),
+    ):
+        catalogue_gate._write_registry(registry, catalogue_gate._empty_registry())
+    assert catalogue_gate.read_registry(registry, strict=True)["backups"] == []
