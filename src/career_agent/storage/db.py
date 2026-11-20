@@ -355,6 +355,9 @@ def migrate(conn: sqlite3.Connection, directory: Path = MIGRATIONS_DIR) -> list[
                 )
                 if authorisation is not None:
                     catalogue_gate.stepped(conn, authorisation)
+                    # An override is spent BEFORE its last catalogue step
+                    # commits, so a crash after the commit cannot reuse it.
+                    catalogue_gate.committing(authorisation, migration.version)
         except sqlite3.Error as exc:
             raise MigrationError(f"migration {migration.path.name} failed: {exc}") from exc
         applied.append(migration)

@@ -157,3 +157,85 @@ def test_uninterrupted_single_use_still_holds(
 @pytest.fixture
 def split_root(tmp_path: Path) -> Path:
     return build_old_install(tmp_path, "split")
+
+
+class _Killed(BaseException):
+    """The process dying: not an Exception, so nothing in migrate() handles it."""
+
+
+def test_a_crash_after_the_last_commit_then_an_immediate_restore_is_refused(
+    split_root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The residual window: the last catalogue step COMMITTED, the process died
+    before `finished_at` was written, and the catalogue was restored to 61
+    before any other command ran (so `settle` never saw it)."""
+    from career_agent.storage import db as db_module
+
+    _, shared = _files(split_root)
+    kept = split_root.parent / "kept.db"
+    shutil.copyfile(shared, kept)
+    monkeypatch.setenv(OVERRIDE_ENV, "from-61-to-63")
+    real_step = catalogue_gate.record_step
+
+    def die_after_the_commit(authorisation):  # noqa: ANN001, ANN202
+        raise _Killed
+
+    monkeypatch.setattr(catalogue_gate, "record_step", die_after_the_commit)
+    with pytest.raises(_Killed):
+        _migrate_profile(split_root)
+    monkeypatch.setattr(catalogue_gate, "record_step", real_step)
+    assert _schema(shared) == 62  # 0062 committed, finish never ran
+    _restore(kept, shared)  # immediately, nothing ran in between
+    with pytest.raises(CatalogueUpgradeRefused) as caught:
+        _migrate_profile(split_root)
+    assert caught.value.override_problem == "ALREADY_USED"
+    assert _schema(shared) == 61
+    del db_module
+
+
+def test_a_commit_that_fails_after_the_value_was_spent_errs_the_safe_way(
+    split_root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The mark is written before the COMMIT: if the commit itself fails, the
+    catalogue is unchanged and the value no longer allows a retry."""
+    from career_agent.storage import db as db_module
+
+    _, shared = _files(split_root)
+    monkeypatch.setenv(OVERRIDE_ENV, "from-61-to-63")
+    real = catalogue_gate.committing
+
+    def spent_then_commit_fails(authorisation, version):  # noqa: ANN001, ANN202
+        real(authorisation, version)
+        if authorisation is not None and version == authorisation.last_change:
+            raise sqlite3.OperationalError("disk I/O error at commit (test)")
+
+    monkeypatch.setattr(catalogue_gate, "committing", spent_then_commit_fails)
+    with pytest.raises(db_module.MigrationError):
+        _migrate_profile(split_root)
+    monkeypatch.setattr(catalogue_gate, "committing", real)
+    assert _schema(shared) == 61
+    with pytest.raises(CatalogueUpgradeRefused) as caught:
+        _migrate_profile(split_root)
+    assert caught.value.override_problem == "ALREADY_USED"
+    assert _schema(shared) == 61
+
+
+def test_a_spent_mark_that_cannot_be_written_refuses_the_step(
+    split_root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _, shared = _files(split_root)
+    monkeypatch.setenv(OVERRIDE_ENV, "from-61-to-63")
+    real = catalogue_gate._write_registry
+    calls = {"n": 0}
+
+    def second_write_fails(path: Path, data: dict) -> None:
+        calls["n"] += 1
+        if calls["n"] == 2:  # 1: the OVERRIDDEN record; 2: the spent mark
+            raise OSError("disk full (test)")
+        real(path, data)
+
+    monkeypatch.setattr(catalogue_gate, "_write_registry", second_write_fails)
+    with pytest.raises(CatalogueUpgradeRefused) as caught:
+        _migrate_profile(split_root)
+    assert caught.value.code == "AUDIT_UNWRITABLE"
+    assert _schema(shared) == 61

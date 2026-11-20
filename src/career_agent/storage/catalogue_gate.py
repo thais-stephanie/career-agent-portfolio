@@ -211,6 +211,10 @@ class Authorisation:
     #: What the catalogue must hold at the start of the next step
     #: (`_footprint`); None for an override, which checks nothing.
     expected: dict[str, Any] | None = None
+    #: For an override: the version of the last step that changes the
+    #: catalogue. Its transaction marks the value spent BEFORE it commits
+    #: (`committing`), so no crash after that commit leaves it reusable.
+    last_change: int | None = None
 
 
 def _has_table(conn: sqlite3.Connection, name: str) -> bool:
@@ -779,6 +783,7 @@ def override_for(data: dict[str, Any] | None, now: State, pending: list[Any]) ->
         planned = {str(v) for v in record.get("planned", [])}
         return (
             not record.get("finished_at")
+            and not record.get("spent_at")
             and start <= held <= start | planned
             and changing <= planned
         )
@@ -791,7 +796,7 @@ def override_for(data: dict[str, Any] | None, now: State, pending: list[Any]) ->
         problem = "MALFORMED"
     elif value != expected and not continuing:
         problem = "OTHER_UPGRADE"
-    elif any(r.get("finished_at") for r in mine):
+    elif any(r.get("finished_at") or r.get("spent_at") for r in mine):
         # Single use, even when an older attempt of the same value was left
         # unfinished (interrupted, then continued by a new record): once an
         # upgrade it allowed finished, that value never allows another.
@@ -1010,6 +1015,11 @@ def _authorise_locked(
         record_id=record_id,
         registry=registry,
         expected=None if how == "OVERRIDDEN" else footprint,
+        last_change=(
+            max((int(m.version) for m in _changing(pending)), default=None)
+            if how == "OVERRIDDEN"
+            else None
+        ),
     )
 
 
@@ -1070,6 +1080,46 @@ def record_step(authorisation: Authorisation | None) -> None:
     if authorisation is None or authorisation.expected is None:
         return
     _update_record(authorisation, last_state=authorisation.expected)
+
+
+def committing(authorisation: Authorisation | None, version: int) -> None:
+    """Inside the write transaction of an overridden upgrade's LAST catalogue
+    step, after its statements and before its COMMIT: record the override
+    value as spent. Once that step commits, nothing the override allowed is
+    left to do, and `finished_at` is written only after the commit, so a
+    process that dies in between (and a catalogue restored before any other
+    command runs) must not find the value reusable. Written before the
+    commit, the mark errs the safe way: if the commit itself then fails, the
+    value is spent and the retry needs a backup. If the mark cannot be
+    written, the step is refused and rolled back."""
+    if (
+        authorisation is None
+        or authorisation.how != "OVERRIDDEN"
+        or authorisation.last_change is None
+        or int(version) != authorisation.last_change
+    ):
+        return
+    try:
+        with registry_lock(authorisation.registry):
+            data = read_registry(authorisation.registry, strict=True)
+            found = False
+            for record in data["upgrades"]:
+                if record.get("id") == authorisation.record_id:
+                    record["spent_at"] = _now()
+                    found = True
+            if not found:
+                raise RegistryUnreadable(
+                    f"{authorisation.registry}: upgrade record {authorisation.record_id} is gone",
+                    damaged=True,
+                )
+            _write_registry(authorisation.registry, data)
+    except (RegistryError, OSError) as exc:
+        raise CatalogueUpgradeRefused(
+            "AUDIT_UNWRITABLE",
+            _sentence(
+                "AUDIT_UNWRITABLE", State(None, {}, None, 0), authorisation.registry, str(exc)
+            ),
+        ) from exc
 
 
 def settle(conn: sqlite3.Connection) -> None:
