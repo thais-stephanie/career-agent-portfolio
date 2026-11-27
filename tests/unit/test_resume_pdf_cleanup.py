@@ -154,6 +154,68 @@ def test_the_sweep_removes_only_old_print_profiles(temp: Path) -> None:
     assert unrelated.exists(), "only this program's print folders are swept"
 
 
+def _inner_file_vanished(folder: Path) -> FileNotFoundError:
+    """What rmtree raises when the exiting browser deletes a file under it first."""
+    inner = folder / "profile" / "Default" / "LOCK"
+    return FileNotFoundError(2, "No such file or directory", str(inner))
+
+
+def test_a_file_the_browser_removed_meanwhile_is_not_the_folder_gone(
+    temp: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    folder = temp / f"{exporter.TEMP_PREFIX}race"
+    (folder / "profile" / "Default").mkdir(parents=True)
+    real, calls = exporter.shutil.rmtree, []
+
+    def racing(path: Any) -> None:
+        calls.append(path)
+        if len(calls) == 1:  # the first walk loses a file to the browser
+            raise _inner_file_vanished(Path(path))
+        real(path)
+
+    monkeypatch.setattr(exporter.shutil, "rmtree", racing)
+    assert exporter._clean(folder) is True
+    assert not folder.exists() and len(calls) == 2, "it tried again until the folder went"
+
+
+def test_a_folder_that_keeps_failing_is_reported_not_gone(
+    temp: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    folder = temp / f"{exporter.TEMP_PREFIX}stays"
+    (folder / "profile").mkdir(parents=True)
+
+    def always(path: Any) -> None:
+        raise _inner_file_vanished(Path(path))
+
+    monkeypatch.setattr(exporter.shutil, "rmtree", always)
+    assert exporter._clean(folder) is False
+    assert folder.exists()
+
+
+def test_a_folder_removed_at_once_is_gone(temp: Path) -> None:
+    folder = temp / f"{exporter.TEMP_PREFIX}plain"
+    (folder / "profile").mkdir(parents=True)
+    assert exporter._clean(folder) is True and not folder.exists()
+
+
+def test_a_folder_the_browser_keeps_filling_brings_the_stop(
+    temp: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(exporter.subprocess, "Popen", _printing)
+
+    def always(path: Any) -> None:
+        raise _inner_file_vanished(Path(path))
+
+    monkeypatch.setattr(exporter.shutil, "rmtree", always)
+    stopped: list[Path] = []
+    monkeypatch.setattr(exporter, "_stop_browser", stopped.append)
+    data, _engine = exporter.print_pdf(HTML)
+    assert data.startswith(b"%PDF")
+    [left] = _profiles(temp)
+    assert stopped == [left], "a cleanup that did not finish stops this export's browser"
+    assert not (left / "resume.html").exists() and not (left / "resume.pdf").exists()
+
+
 def test_a_successful_print_leaves_nothing_in_temp(
     temp: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

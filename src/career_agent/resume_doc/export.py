@@ -229,11 +229,13 @@ def _clean(tmp: Path) -> bool:
         try:
             shutil.rmtree(tmp)
             return True
-        except FileNotFoundError:
-            return True
         except OSError:
+            # A FileNotFoundError may name a file inside, removed by the
+            # browser as it exits: only the folder itself being gone is done.
+            if not tmp.exists():
+                return True
             time.sleep(0.1)
-    return False
+    return not tmp.exists()
 
 
 def _stop(proc: subprocess.Popen[bytes] | None, tmp: Path) -> None:
