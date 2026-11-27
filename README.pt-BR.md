@@ -23,10 +23,10 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/thais-stephanie/career-agent-portfolio/releases/tag/v0.2.0-beta.3">
+  <a href="https://github.com/thais-stephanie/career-agent-portfolio/releases/tag/v0.2.0-beta.4">
     <img
-      src="https://img.shields.io/badge/status-Beta_3-fff08a"
-      alt="Beta 3"
+      src="https://img.shields.io/badge/status-Beta_4-fff08a"
+      alt="Beta 4"
     />
   </a>
   <a href="#currículos">
@@ -37,8 +37,8 @@
   </a>
   <a href="docs/VALIDATION.md">
     <img
-      src="https://img.shields.io/badge/testes_Beta_3-11.007_aprovados-a7ebcf"
-      alt="11.007 testes aprovados"
+      src="https://img.shields.io/badge/verifica%C3%A7%C3%A3o_Beta_4-pendente-lightgrey"
+      alt="Verificação da Beta 4 pendente"
     />
   </a>
   <a href="docs/INSTALL.md#which-computers-it-runs-on">
@@ -78,7 +78,7 @@
   <strong>
     <a href="docs/INSTALL.md">Guia de instalação (em inglês)</a>
     &nbsp;·&nbsp;
-    <a href="https://github.com/thais-stephanie/career-agent-portfolio/releases/tag/v0.2.0-beta.3">Baixar para Windows</a>
+    <a href="https://github.com/thais-stephanie/career-agent-portfolio/releases/tag/v0.2.0-beta.4">Baixar para Windows</a>
     &nbsp;·&nbsp;
     <a href="#capturas-de-tela">Ver o aplicativo</a>
   </strong>
@@ -95,7 +95,7 @@ Agent; nada é enviado para um servidor do Career Agent, porque ele não existe.
 
 > [!NOTE]
 >
-> Esta é a versão **v0.2.0-beta.3**, para quem roda no próprio computador.
+> Esta é a versão **v0.2.0-beta.4**, para quem roda no próprio computador.
 > **Currículos** substitui o Resume Tailor Beta, a ferramenta de currículo das
 > betas anteriores; os currículos feitos com ele podem ser trazidos para
 > Currículos. O Search Fit descreve como uma vaga
@@ -112,8 +112,8 @@ escrito para quem nunca usou um terminal. Ele está em inglês.
   nele. Ele instala o Career Agent, roda a demonstração e explica como abrir
   de novo.
 - **Quero instalar por conta própria:**
-  - **Windows:** baixe `Career-Agent-v0.2.0-beta.3-Windows.zip` na
-    [página da versão](https://github.com/thais-stephanie/career-agent-portfolio/releases/tag/v0.2.0-beta.3),
+  - **Windows:** baixe `Career-Agent-v0.2.0-beta.4-Windows.zip` na
+    [página da versão](https://github.com/thais-stephanie/career-agent-portfolio/releases/tag/v0.2.0-beta.4),
     desbloqueie o arquivo (botão direito, **Propriedades**, **Desbloquear**),
     clique com o botão direito, escolha **Extrair tudo** e dê dois cliques em
     **Start-Demo.cmd** na pasta extraída. Você não precisa instalar Python
@@ -203,7 +203,12 @@ nenhuma nota de correspondência.
 ## Fontes de vagas
 
 O Career Agent possui **27 fontes de vagas integradas** com cobertura global,
-dos Estados Unidos, Europa, LATAM e Brasil.
+dos Estados Unidos, Europa, LATAM e Brasil. Uma delas, a Jooble, aparece como
+cota esgotada nesta versão e não é atualizada pelo aplicativo; outras duas,
+Remote OK e Get on Board, rodam só quando você as inicia. O Career Agent também
+tem adaptadores que não entram nessa conta: um desligado (Torre), um
+experimental e desligado por padrão (LinkedIn via JobSpy) e o BambooHR,
+limitado a alguns empregadores cuja página de vagas foi verificada antes.
 
 | Cobertura | Fontes integradas |
 |---|---|
@@ -305,8 +310,10 @@ um endereço do Ollama que não seja local. O inventário completo está em
 
 ## Validação
 
-A verificação da versão v0.2.0-beta.3 passou em **11.007 testes**, com 6
-ignorados e 0 falhas, no Windows 11 com Python 3.12, todos no mesmo commit:
+A verificação da versão v0.2.0-beta.4 ainda não foi executada; os resultados
+dela vão substituir esta seção. A última verificação concluída, da versão
+v0.2.0-beta.3, passou em **11.007 testes**, com 6 ignorados
+e 0 falhas, no Windows 11 com Python 3.12, todos no mesmo commit:
 
 | Conjunto | Aprovados |
 |---|---:|
@@ -337,7 +344,11 @@ verificação.
 - A coleta do LinkedIn é experimental. O LinkedIn pode recusar ou limitar as
   requisições, e uma fonte recusada espera um dia.
 - A disponibilidade das fontes muda, e algumas devolvem só janelas recentes ou
-  metadados. Uma vaga que não diz onde contrata fica sem resolução.
+  metadados. O Gupy mudou seu feed público em 2026-10 e o Career Agent segue o
+  novo endereço; uma mudança futura aparece como uma atualização que falhou. A
+  chave da Jooble incluída no aplicativo não tem mais requisições, então ela
+  aparece como cota esgotada nesta versão. Uma vaga que não diz onde contrata
+  fica sem resolução.
 - A interface do Career Agent está em inglês e português do Brasil.
 - A leitura com modelo local leva minutos em um processador de notebook.
 - A exportação em PDF precisa do Microsoft Edge ou do Chrome no computador.

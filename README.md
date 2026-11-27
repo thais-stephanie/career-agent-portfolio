@@ -25,8 +25,8 @@
 <p align="center">
   <a href="https://github.com/thais-stephanie/career-agent-portfolio/releases/tag/v0.2.0-beta.4">
     <img
-      src="https://img.shields.io/badge/status-Beta_3-fff08a"
-      alt="Beta 3"
+      src="https://img.shields.io/badge/status-Beta_4-fff08a"
+      alt="Beta 4"
     />
   </a>
   <a href="#resumes">
@@ -37,8 +37,8 @@
   </a>
   <a href="docs/VALIDATION.md">
     <img
-      src="https://img.shields.io/badge/Beta_3_tests-11%2C007_passed-a7ebcf"
-      alt="11,007 tests passed"
+      src="https://img.shields.io/badge/Beta_4_release_gate-pending-lightgrey"
+      alt="Beta 4 release gate pending"
     />
   </a>
   <a href="docs/INSTALL.md#which-computers-it-runs-on">
@@ -320,8 +320,10 @@ an Ollama address that is not local. The full inventory is in
 
 ## Validation
 
-The v0.2.0-beta.3 release gate passed **11,007 tests** with 6 skipped and 0
-failed, on Windows 11 with Python 3.12, all on one exact commit:
+The v0.2.0-beta.4 release gate has not run yet; its results will replace
+this section. The last completed gate, for v0.2.0-beta.3, passed
+**11,007 tests** with 6 skipped and 0 failed, on Windows 11 with Python 3.12,
+all on one exact commit:
 
 | Suite | Passed |
 |---|---:|
