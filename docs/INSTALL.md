@@ -232,6 +232,14 @@ place: it makes the shortcut again for the new place (so does
 during setup, the launcher says so and Career Agent still works from
 **Start-Career-Agent.cmd**.
 
+The launcher never takes a shortcut that opens **another** Career Agent folder
+still on this computer (an older version, or a second copy), nor a
+**Career Agent** shortcut it cannot read: it leaves that shortcut exactly as
+it is and says so in its window. This folder still opens from
+**Start-Career-Agent.cmd**. To give the shortcut to this folder, delete
+**Career Agent** from the Desktop and the Start menu, then double-click
+**Create-Career-Agent-Shortcuts.cmd** here.
+
 **Start-Career-Agent.cmd** and **Start-Demo.cmd** stay in the folder. They show
 the launcher window with everything it does, which helps when something goes
 wrong, and the demo still opens from **Start-Demo.cmd**.
@@ -602,6 +610,11 @@ lost if something goes wrong.
      large profile the copy takes minutes before the app opens. If the copy
      cannot be made, the window says so and nothing is changed. Your jobs,
      profiles and applications stay.
+   - **The Career Agent shortcut still opens the old folder**, which is still
+     there: the window says it was left as it is. To open the new version
+     from the shortcut, delete **Career Agent** from the Desktop and the
+     Start menu, then double-click **Create-Career-Agent-Shortcuts.cmd** in
+     the **new** folder.
 
    The check is in the program, not only in these steps: the launcher,
    `career-agent migrate` and every command that updates the database first

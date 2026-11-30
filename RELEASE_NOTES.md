@@ -146,6 +146,12 @@ into it ([how](docs/INSTALL.md#updating-to-a-new-version)), then press
 - Opening a job whose score answers older preferences works.
 - Every new profile gets the guided setup; People on this computer lists
   everyone; narrow text columns and the Settings overflow are gone.
+- Starting a second Career Agent folder no longer takes the Desktop and Start
+  menu shortcut of another folder that is still there: it is left as it is
+  and the launcher says so. After an update, the shortcut keeps opening the
+  old folder until you move it ([how](docs/INSTALL.md#updating-to-a-new-version)).
+- `SHA256SUMS.txt` has LF line endings, so `sha256sum -c` checks it on
+  Linux and macOS too.
 
 ## Privacy and safety
 

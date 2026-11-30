@@ -29,6 +29,18 @@ def release_name(pep440: str) -> tuple[str, str]:
     return f"v{base}-{label}.{number}", status
 
 
+def write_checksums(output: Path, paths: tuple[Path, ...]) -> dict[str, str]:
+    """SHA256SUMS.txt in the form `sha256sum -c` reads, LF line endings on every
+    system (a CRLF line makes it look for a file whose name ends in a CR)."""
+    hashes = {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in paths}
+    (output / "SHA256SUMS.txt").write_text(
+        "".join(f"{digest}  {name}\n" for name, digest in hashes.items()),
+        encoding="ascii",
+        newline="\n",
+    )
+    return hashes
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--ref", default="HEAD")
@@ -113,10 +125,7 @@ def main() -> None:
             "licenses/resume-tailor-NOTICE.txt",
         ):
             assert name in archive.namelist(), name
-    hashes = {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in (windows, source)}
-    (args.output / "SHA256SUMS.txt").write_text(
-        "".join(f"{digest}  {name}\n" for name, digest in hashes.items()), encoding="ascii"
-    )
+    hashes = write_checksums(args.output, (windows, source))
     manifest = {
         "version": version,
         "commit": commit,

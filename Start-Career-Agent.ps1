@@ -19,18 +19,76 @@ Set-Location -LiteralPath $PSScriptRoot
 # says where those folders are (they may be redirected, for example to
 # OneDrive). The shortcut opens scripts\desktop.py with this folder's own
 # pythonw.exe, which shows no console window.
+#
+# A shortcut already there is replaced only when it is this folder's own, or
+# when the program it opens no longer exists (that folder was moved or
+# deleted). One that opens another Career Agent folder, or anything else, or
+# that cannot be read, is left exactly as it is. One result per place.
 function New-CareerAgentShortcuts {
+    param([string]$Root, [string[]]$Folders)
     $shell = New-Object -ComObject WScript.Shell
-    foreach ($folder in @($shell.SpecialFolders.Item('Desktop'), $shell.SpecialFolders.Item('Programs'))) {
+    if (-not $Folders) {
+        $Folders = @($shell.SpecialFolders.Item('Desktop'), $shell.SpecialFolders.Item('Programs'))
+    }
+    $target = Join-Path $Root '.venv\Scripts\pythonw.exe'
+    foreach ($folder in $Folders) {
         if (-not $folder) { continue }
-        $link = $shell.CreateShortcut((Join-Path $folder 'Career Agent.lnk'))
-        $link.TargetPath = Join-Path $PSScriptRoot '.venv\Scripts\pythonw.exe'
-        $link.Arguments = '"' + (Join-Path $PSScriptRoot 'scripts\desktop.py') + '"'
-        $link.WorkingDirectory = $PSScriptRoot
-        $link.IconLocation = (Join-Path $PSScriptRoot 'src\career_agent\web\static\career-agent.ico') + ',0'
+        $path = Join-Path $folder 'Career Agent.lnk'
+        if (Test-Path -LiteralPath $path) {
+            $existing = ''
+            try { $existing = [string]$shell.CreateShortcut($path).TargetPath } catch { $existing = '' }
+            $gone = $false
+            if ($existing) {
+                try { $gone = -not (Test-Path -LiteralPath $existing) } catch { $gone = $false }
+            }
+            if (-not ($existing -ieq $target -or $gone)) {
+                [pscustomobject]@{ Path = $path; Made = $false; Opens = $existing }
+                continue
+            }
+        }
+        $link = $shell.CreateShortcut($path)
+        $link.TargetPath = $target
+        $link.Arguments = '"' + (Join-Path $Root 'scripts\desktop.py') + '"'
+        $link.WorkingDirectory = $Root
+        $link.IconLocation = (Join-Path $Root 'src\career_agent\web\static\career-agent.ico') + ',0'
         $link.Description = 'Open Career Agent'
         $link.Save()
+        [pscustomobject]@{ Path = $path; Made = $true; Opens = $target }
     }
+}
+
+# Made after the first setup that succeeds, and made again when this
+# folder has moved since (the marker holds the folder it was made for).
+# Never during -Check, which also verifies copies the person does not use.
+# A failure here never stops Career Agent: this launcher works without it.
+# The marker is written only when every shortcut is this folder's, so while
+# another folder keeps one, each start says so again.
+# $true: all made. $false: one left as it was, or none could be made. $null: not due.
+function Update-CareerAgentShortcuts {
+    param([string]$Root, [string[]]$Folders, [switch]$Check, [switch]$Force)
+    $marker = Join-Path $Root 'data\.shortcuts-created'
+    $madeFor = if (Test-Path -LiteralPath $marker) { (Get-Content -LiteralPath $marker -TotalCount 1) } else { '' }
+    if (-not ($Force -or (-not $Check -and $madeFor -ne $Root))) { return $null }
+    try {
+        $results = @(New-CareerAgentShortcuts -Root $Root -Folders $Folders)
+        $left = @($results | Where-Object { -not $_.Made })
+        if ($left.Count -eq 0) {
+            New-Item -ItemType Directory -Force -Path (Split-Path -Parent $marker) | Out-Null
+            Set-Content -LiteralPath $marker -Encoding utf8 -Value $Root
+            Write-Host '      A "Career Agent" shortcut is on your Desktop and in the Start menu. Use it from now on.'
+            return $true
+        }
+    } catch {
+        Write-Host "      The Career Agent shortcut could not be made: $($_.Exception.Message)"
+        Write-Host '      Career Agent still works from this launcher. To try again, double-click Create-Career-Agent-Shortcuts.cmd.'
+        return $false
+    }
+    foreach ($item in $left) {
+        $what = if ($item.Opens) { "it opens $($item.Opens), not this folder" } else { 'it could not be read' }
+        Write-Host "      The shortcut $($item.Path) was left as it is: $what."
+    }
+    Write-Host '      Career Agent still works from Start-Career-Agent.cmd in this folder. To give the shortcut to this folder, delete that shortcut, then double-click Create-Career-Agent-Shortcuts.cmd here.'
+    return $false
 }
 
 $stage = 'setup'
@@ -69,25 +127,8 @@ try {
     if ($LASTEXITCODE -ne 0) {
         throw 'Setup could not download what it needs. Check that this computer is online, then double-click the launcher again.'
     }
-    # Made after the first setup that succeeds, and made again when this
-    # folder has moved since (the marker holds the folder it was made for).
-    # Never during -Check, which also verifies copies the person does not use.
-    # A failure here never stops Career Agent: this launcher works without it.
-    $marker = Join-Path $PSScriptRoot 'data\.shortcuts-created'
-    $madeFor = if (Test-Path -LiteralPath $marker) { (Get-Content -LiteralPath $marker -TotalCount 1) } else { '' }
-    if ($Shortcuts -or (-not $Check -and $madeFor -ne $PSScriptRoot)) {
-        try {
-            New-CareerAgentShortcuts
-            New-Item -ItemType Directory -Force -Path (Split-Path -Parent $marker) | Out-Null
-            Set-Content -LiteralPath $marker -Encoding utf8 -Value $PSScriptRoot
-            Write-Host '      A "Career Agent" shortcut is on your Desktop and in the Start menu. Use it from now on.'
-        } catch {
-            Write-Host "      The Career Agent shortcut could not be made: $($_.Exception.Message)"
-            Write-Host '      Career Agent still works from this launcher. To try again, double-click Create-Career-Agent-Shortcuts.cmd.'
-            if ($Shortcuts) { exit 1 }
-        }
-    }
-    if ($Shortcuts) { exit 0 }
+    $made = Update-CareerAgentShortcuts -Root $PSScriptRoot -Check:$Check -Force:$Shortcuts
+    if ($Shortcuts) { if ($made) { exit 0 } else { exit 1 } }
     $stage = 'start'
     Write-Host '[3/3] Starting. Your browser will open by itself.'
     $launchArgs = @('run','--no-sync','python','scripts/launch.py','--port',"$Port")
