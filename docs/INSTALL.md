@@ -225,20 +225,35 @@ open.
   program or the demo window and try again.
 
 If you delete the shortcut, double-click **Create-Career-Agent-Shortcuts.cmd**
-in the Career Agent folder to make it again. If you move the Career Agent
-folder somewhere else, double-click **Start-Career-Agent.cmd** once in the new
-place: it makes the shortcut again for the new place (so does
-**Create-Career-Agent-Shortcuts.cmd**). If the shortcut could not be made
+in the Career Agent folder to make it again. If the shortcut could not be made
 during setup, the launcher says so and Career Agent still works from
 **Start-Career-Agent.cmd**.
 
-The launcher never takes a shortcut that opens **another** Career Agent folder
-still on this computer (an older version, or a second copy), nor a
-**Career Agent** shortcut it cannot read: it leaves that shortcut exactly as
-it is and says so in its window. This folder still opens from
-**Start-Career-Agent.cmd**. To give the shortcut to this folder, delete
-**Career Agent** from the Desktop and the Start menu, then double-click
-**Create-Career-Agent-Shortcuts.cmd** here.
+Starting Career Agent never takes a shortcut that opens **another** Career
+Agent folder: an older version, a second copy, the folder before you moved
+it, or one on a drive that is not connected right now. It leaves that shortcut
+exactly as it is and says so in its window; this folder still opens from
+**Start-Career-Agent.cmd**. So you can try a new version in its own folder
+while the shortcut keeps opening the one you use.
+
+When you decide this folder should have the shortcut, double-click
+**Create-Career-Agent-Shortcuts.cmd** here. If a shortcut opens another Career
+Agent folder, it lists each one with the folder it opens now and the folder it
+would open, then asks once:
+
+```text
+Give these shortcuts to this folder? Type Y and press Enter (anything else keeps them)
+```
+
+- **Y** then Enter moves those shortcuts to this folder. The other folder and
+  everything in it stay as they are; nothing is deleted.
+- **Anything else** (Enter alone, N, or closing the window) cancels: every
+  shortcut stays as it was. You can run it again later.
+
+It only asks a person at the keyboard: run from a script, or with its input
+piped, it replaces nothing. A shortcut called **Career Agent** that opens
+another program, or that cannot be read, is never replaced, even when you
+answer Y: rename or delete it yourself if you want the place for Career Agent.
 
 **Start-Career-Agent.cmd** and **Start-Demo.cmd** stay in the folder. They show
 the launcher window with everything it does, which helps when something goes
@@ -611,10 +626,13 @@ lost if something goes wrong.
      cannot be made, the window says so and nothing is changed. Your jobs,
      profiles and applications stay.
    - **The Career Agent shortcut still opens the old folder**, which is still
-     there: the window says it was left as it is. To open the new version
-     from the shortcut, delete **Career Agent** from the Desktop and the
-     Start menu, then double-click **Create-Career-Agent-Shortcuts.cmd** in
-     the **new** folder.
+     there: the window says it was left as it is. That lets you try the new
+     version first. Once you decide to use it, double-click
+     **Create-Career-Agent-Shortcuts.cmd** in the **new** folder, check the
+     two folders it shows, and type **Y** then Enter. Any other answer keeps
+     the shortcut on the old folder. Either way the old folder stays as it is,
+     so you can go back to it from its own **Start-Career-Agent.cmd**; delete
+     it only when you no longer need it.
 
    The check is in the program, not only in these steps: the launcher,
    `career-agent migrate` and every command that updates the database first

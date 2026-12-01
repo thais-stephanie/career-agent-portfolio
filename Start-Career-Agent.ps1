@@ -20,32 +20,55 @@ Set-Location -LiteralPath $PSScriptRoot
 # OneDrive). The shortcut opens scripts\desktop.py with this folder's own
 # pythonw.exe, which shows no console window.
 #
-# A shortcut already there is replaced only when it is this folder's own, or
-# when the program it opens no longer exists (that folder was moved or
-# deleted). One that opens another Career Agent folder, or anything else, or
-# that cannot be read, is left exactly as it is. One result per place.
+# A shortcut already there is replaced on its own only when it is this
+# folder's own. One that opens another Career Agent folder (an older version,
+# a copy, a folder on a drive not connected now) is replaced only when the
+# person asks for the shortcut (-Shortcuts, Create-Career-Agent-Shortcuts.cmd)
+# and answers yes, once for all of them, at the keyboard. One that opens
+# anything else, or that cannot be read, is always left exactly as it is.
+# One result per place.
 function New-CareerAgentShortcuts {
-    param([string]$Root, [string[]]$Folders)
+    param([string]$Root, [string[]]$Folders, [switch]$Asked)
     $shell = New-Object -ComObject WScript.Shell
     if (-not $Folders) {
         $Folders = @($shell.SpecialFolders.Item('Desktop'), $shell.SpecialFolders.Item('Programs'))
     }
     $target = Join-Path $Root '.venv\Scripts\pythonw.exe'
-    foreach ($folder in $Folders) {
+    $places = foreach ($folder in $Folders) {
         if (-not $folder) { continue }
         $path = Join-Path $folder 'Career Agent.lnk'
+        $opens, $other = '', ''
         if (Test-Path -LiteralPath $path) {
-            $existing = ''
-            try { $existing = [string]$shell.CreateShortcut($path).TargetPath } catch { $existing = '' }
-            $gone = $false
-            if ($existing) {
-                try { $gone = -not (Test-Path -LiteralPath $existing) } catch { $gone = $false }
-            }
-            if (-not ($existing -ieq $target -or $gone)) {
-                [pscustomobject]@{ Path = $path; Made = $false; Opens = $existing }
-                continue
-            }
+            try {
+                $old = $shell.CreateShortcut($path)
+                $opens = [string]$old.TargetPath
+                # The shape this launcher (and every earlier one) writes: the
+                # shortcut itself shows which Career Agent folder it opens.
+                if ($opens -match '^(.+)\\\.venv\\Scripts\\pythonw\.exe$' -and
+                    $old.Arguments -ieq ('"' + (Join-Path $Matches[1] 'scripts\desktop.py') + '"')) {
+                    $other = $Matches[1]
+                }
+            } catch { $opens, $other = '', '' }
+            if (-not $opens) { $opens = $null }
         }
+        [pscustomobject]@{ Path = $path; Opens = $opens; Other = $other; Made = $false }
+    }
+    $others = @($places | Where-Object { $_.Opens -and $_.Opens -ine $target -and $_.Other })
+    $consent = $false
+    if ($Asked -and $others.Count -gt 0) {
+        Write-Host '      These Career Agent shortcuts open another Career Agent folder:'
+        foreach ($p in $others) {
+            Write-Host "        $($p.Path)"
+            Write-Host "          now opens: $($p.Other)"
+            Write-Host "          would open: $Root"
+        }
+        Write-Host '      The other folder and everything in it stay as they are.'
+        $consent = Read-CareerAgentConsent 'Give these shortcuts to this folder? Type Y and press Enter (anything else keeps them)'
+    }
+    foreach ($p in $places) {
+        $free = ($p.Opens -eq '') -or ($p.Opens -ieq $target) -or ($consent -and $p.Other)
+        if (-not $free) { $p; continue }
+        $path = $p.Path
         $link = $shell.CreateShortcut($path)
         $link.TargetPath = $target
         $link.Arguments = '"' + (Join-Path $Root 'scripts\desktop.py') + '"'
@@ -55,6 +78,21 @@ function New-CareerAgentShortcuts {
         $link.Save()
         [pscustomobject]@{ Path = $path; Made = $true; Opens = $target }
     }
+}
+
+# Yes only when a person typed it at the keyboard. With no console to answer
+# from (input piped or redirected, -NonInteractive, a service) the answer is
+# no: a yes is never taken from a pipe or a script.
+function Read-CareerAgentConsent {
+    param([string]$Question)
+    $noOne = [Console]::IsInputRedirected -or -not [Environment]::UserInteractive -or
+        @([Environment]::GetCommandLineArgs() | Where-Object { $_ -like '-noni*' }).Count -gt 0
+    if ($noOne) {
+        Write-Host '      No one can answer here (this window takes no typing), so nothing was replaced.'
+        return $false
+    }
+    $answer = Read-Host "      $Question"
+    return ([string]$answer).Trim() -imatch '^(y|yes)$'
 }
 
 # Made after the first setup that succeeds, and made again when this
@@ -70,7 +108,7 @@ function Update-CareerAgentShortcuts {
     $madeFor = if (Test-Path -LiteralPath $marker) { (Get-Content -LiteralPath $marker -TotalCount 1) } else { '' }
     if (-not ($Force -or (-not $Check -and $madeFor -ne $Root))) { return $null }
     try {
-        $results = @(New-CareerAgentShortcuts -Root $Root -Folders $Folders)
+        $results = @(New-CareerAgentShortcuts -Root $Root -Folders $Folders -Asked:$Force)
         $left = @($results | Where-Object { -not $_.Made })
         if ($left.Count -eq 0) {
             New-Item -ItemType Directory -Force -Path (Split-Path -Parent $marker) | Out-Null
@@ -84,10 +122,18 @@ function Update-CareerAgentShortcuts {
         return $false
     }
     foreach ($item in $left) {
-        $what = if ($item.Opens) { "it opens $($item.Opens), not this folder" } else { 'it could not be read' }
+        $what = if ($item.Other) { "it opens the Career Agent folder $($item.Other)" }
+                elseif ($item.Opens) { "it opens $($item.Opens), not Career Agent" }
+                else { 'it could not be read' }
         Write-Host "      The shortcut $($item.Path) was left as it is: $what."
     }
-    Write-Host '      Career Agent still works from Start-Career-Agent.cmd in this folder. To give the shortcut to this folder, delete that shortcut, then double-click Create-Career-Agent-Shortcuts.cmd here.'
+    Write-Host '      Career Agent still works from Start-Career-Agent.cmd in this folder.'
+    if (@($left | Where-Object { $_.Other }).Count -gt 0) {
+        Write-Host '      To give a Career Agent shortcut to this folder, double-click Create-Career-Agent-Shortcuts.cmd here: it shows both folders and asks first.'
+    }
+    if (@($left | Where-Object { -not $_.Other }).Count -gt 0) {
+        Write-Host '      A shortcut that is not Career Agent''s is never replaced: rename or delete it yourself if this folder should have that place.'
+    }
     return $false
 }
 

@@ -147,9 +147,12 @@ into it ([how](docs/INSTALL.md#updating-to-a-new-version)), then press
 - Every new profile gets the guided setup; People on this computer lists
   everyone; narrow text columns and the Settings overflow are gone.
 - Starting a second Career Agent folder no longer takes the Desktop and Start
-  menu shortcut of another folder that is still there: it is left as it is
-  and the launcher says so. After an update, the shortcut keeps opening the
-  old folder until you move it ([how](docs/INSTALL.md#updating-to-a-new-version)).
+  menu shortcut of another Career Agent folder, even one on a drive not
+  connected now: it is left as it is and the launcher says so. After an
+  update, the shortcut keeps opening the old folder until you run
+  Create-Career-Agent-Shortcuts.cmd in the new one and answer Y to the folders
+  it shows ([how](docs/INSTALL.md#updating-to-a-new-version)). A shortcut of
+  another program, or one that cannot be read, is never replaced.
 - `SHA256SUMS.txt` has LF line endings, so `sha256sum -c` checks it on
   Linux and macOS too.
 
