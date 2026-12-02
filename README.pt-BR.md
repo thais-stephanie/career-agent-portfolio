@@ -37,8 +37,8 @@
   </a>
   <a href="docs/VALIDATION.md">
     <img
-      src="https://img.shields.io/badge/verifica%C3%A7%C3%A3o_Beta_4-pendente-lightgrey"
-      alt="Verificação da Beta 4 pendente"
+      src="https://img.shields.io/badge/testes_Beta_4-13.862_%2B_645_aprovados-a7ebcf"
+      alt="Beta 4: 13.862 testes unitários e de integração e 645 testes de navegador aprovados"
     />
   </a>
   <a href="docs/INSTALL.md#which-computers-it-runs-on">
@@ -310,24 +310,28 @@ um endereço do Ollama que não seja local. O inventário completo está em
 
 ## Validação
 
-A verificação da versão v0.2.0-beta.4 ainda não foi executada; os resultados
-dela vão substituir esta seção. A última verificação concluída, da versão
-v0.2.0-beta.3, passou em **11.007 testes**, com 6 ignorados
-e 0 falhas, no Windows 11 com Python 3.12, todos no mesmo commit:
+A versão candidata v0.2.0-beta.4 passou na verificação no Windows 11 com
+Python 3.12. Os dois conjuntos completos rodaram nos commits indicados aqui;
+depois deles, o código mudou só na limpeza do Edge ao exportar PDF e no
+iniciador do Windows, e as duas mudanças foram verificadas de novo com testes
+específicos:
 
-| Conjunto | Aprovados |
-|---|---:|
-| Career Agent, unitários e integração | 10.560 |
-| Career Agent, navegador | 447 |
+| Conjunto | Commit | Aprovados | Ignorados | Falhas |
+|---|---|---:|---:|---:|
+| Career Agent, unitários e integração | `85844e5` | 13.862 | 8 | 0 |
+| Career Agent, navegador | `2f38ad7` | 645 | 0 | 0 |
 
 Ruff, a verificação de formatação, o mypy, as verificações do frontend e o
 relatório de contraste passaram. O ZIP da versão foi instalado em uma pasta
 nova cujo caminho tem espaços, sem uv nem Python disponíveis antes, e foram
 verificados a demonstração, o modo pessoal, uma segunda abertura, o reinício e
-o encerramento. Uma atualização a partir do ZIP publicado da v0.2.0-beta.2,
-com dados sintéticos e currículos feitos no Resume Tailor, seguiu os passos de
-atualização do guia de instalação. Não há integração contínua: a verificação
-roda no computador Windows de quem mantém o projeto. A
+o encerramento. Uma atualização a partir do ZIP publicado da v0.2.0-beta.3,
+com dados sintéticos criados pela própria Beta 3, seguiu os passos de
+atualização do guia de instalação: sem backup do catálogo, ela recusou e não
+mudou nada; com o backup, levou os dados do schema 49 ao 63, manteve todas as
+candidaturas, notas, scores e currículos e reabriu normalmente. O gitleaks não
+encontrou segredos nos arquivos da versão nem no histórico. Não há integração
+contínua: a verificação roda no computador Windows de quem mantém o projeto. A
 [validação da versão](docs/VALIDATION.md) lista os testes ignorados e cada
 verificação.
 

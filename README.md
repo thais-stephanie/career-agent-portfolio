@@ -37,8 +37,8 @@
   </a>
   <a href="docs/VALIDATION.md">
     <img
-      src="https://img.shields.io/badge/Beta_4_release_gate-pending-lightgrey"
-      alt="Beta 4 release gate pending"
+      src="https://img.shields.io/badge/Beta_4_tests-13%2C862_%2B_645_passed-a7ebcf"
+      alt="Beta 4: 13,862 unit and integration tests and 645 browser tests passed"
     />
   </a>
   <a href="docs/INSTALL.md#which-computers-it-runs-on">
@@ -320,22 +320,25 @@ an Ollama address that is not local. The full inventory is in
 
 ## Validation
 
-The v0.2.0-beta.4 release gate has not run yet; its results will replace
-this section. The last completed gate, for v0.2.0-beta.3, passed
-**11,007 tests** with 6 skipped and 0 failed, on Windows 11 with Python 3.12,
-all on one exact commit:
+The v0.2.0-beta.4 candidate passed its release gate on Windows 11 with
+Python 3.12. The two full suites ran on the commits named here; the code
+changed after them only in the Edge cleanup of PDF export and in the Windows
+launcher, both checked again with focused tests:
 
-| Suite | Passed |
-|---|---:|
-| Career Agent unit and integration | 10,560 |
-| Career Agent browser | 447 |
+| Suite | Commit | Passed | Skipped | Failed |
+|---|---|---:|---:|---:|
+| Career Agent unit and integration | `85844e5` | 13,862 | 8 | 0 |
+| Career Agent browser | `2f38ad7` | 645 | 0 | 0 |
 
 Ruff, the formatter check, mypy, the frontend checks and the contrast report
 were clean. The release ZIP was installed in a new folder whose path contains
 spaces, with no uv or Python available beforehand, and the demo, personal
 mode, a second start, restart and shutdown were checked. An update from the
-published v0.2.0-beta.2 ZIP, with synthetic data and resumes made in Resume
-Tailor, followed the update steps in the install guide. There is no
+published v0.2.0-beta.3 ZIP, with synthetic data made by Beta 3 itself,
+followed the update steps in the install guide: without a catalogue backup it
+refused and changed nothing; with one it moved the data from schema 49 to 63,
+kept every application, note, score and resume, and reopened normally.
+gitleaks found no secret in the archives or the history. There is no
 continuous integration: the gate runs on the maintainer's Windows computer.
 [Release validation](docs/VALIDATION.md) lists the skips and every check.
 

@@ -37,8 +37,8 @@
   </a>
   <a href="docs/VALIDATION.md">
     <img
-      src="https://img.shields.io/badge/verificaci%C3%B3n_Beta_4-pendiente-lightgrey"
-      alt="Verificación de la Beta 4 pendiente"
+      src="https://img.shields.io/badge/pruebas_Beta_4-13.862_%2B_645_aprobadas-a7ebcf"
+      alt="Beta 4: 13.862 pruebas unitarias y de integración y 645 pruebas de navegador aprobadas"
     />
   </a>
   <a href="docs/INSTALL.md#which-computers-it-runs-on">
@@ -314,26 +314,31 @@ en [PRIVACY.md](docs/PRIVACY.md).
 
 ## Validación
 
-La verificación de la versión v0.2.0-beta.4 todavía no se ejecutó; sus
-resultados reemplazarán esta sección. La última verificación completada, de la
-versión v0.2.0-beta.3, pasó **11.007 pruebas**, con 6 omitidas
-y 0 fallos, en Windows 11 con Python 3.12, todas en el mismo commit:
+La versión candidata v0.2.0-beta.4 pasó su verificación en Windows 11 con
+Python 3.12. Los dos conjuntos completos se ejecutaron en los commits
+indicados aquí; después de ellos, el código cambió solo en la limpieza de Edge
+al exportar PDF y en el lanzador de Windows, y ambos cambios se verificaron de
+nuevo con pruebas específicas:
 
-| Conjunto | Aprobadas |
-|---|---:|
-| Career Agent, unitarias e integración | 10.560 |
-| Career Agent, navegador | 447 |
+| Conjunto | Commit | Aprobadas | Omitidas | Fallos |
+|---|---|---:|---:|---:|
+| Career Agent, unitarias e integración | `85844e5` | 13.862 | 8 | 0 |
+| Career Agent, navegador | `2f38ad7` | 645 | 0 | 0 |
 
 Ruff, la verificación de formato, mypy, las verificaciones del frontend y el
 informe de contraste pasaron. El ZIP de la versión se instaló en una carpeta
 nueva cuya ruta tiene espacios, sin uv ni Python disponibles antes, y se
 comprobaron la demo, el modo personal, una segunda apertura, el reinicio y el
-cierre. Una actualización desde el ZIP publicado de v0.2.0-beta.2, con datos
-sintéticos y currículums hechos en Resume Tailor, siguió los pasos de
-actualización de la guía de instalación. No hay integración continua: la
-verificación se ejecuta en la computadora Windows de quien mantiene el
-proyecto. La [validación de la versión](docs/VALIDATION.md) lista las pruebas
-omitidas y cada comprobación.
+cierre. Una actualización desde el ZIP publicado de v0.2.0-beta.3, con datos
+sintéticos creados por la propia Beta 3, siguió los pasos de actualización de
+la guía de instalación: sin copia de seguridad del catálogo se negó y no
+cambió nada; con ella llevó los datos del esquema 49 al 63, conservó todas las
+postulaciones, notas, puntuaciones y currículums, y volvió a abrir con
+normalidad. gitleaks no encontró secretos en los archivos de la versión ni en
+el historial. No hay integración continua: la verificación se ejecuta en la
+computadora Windows de quien mantiene el proyecto. La
+[validación de la versión](docs/VALIDATION.md) lista las pruebas omitidas y
+cada comprobación.
 
 ## Limitaciones conocidas
 

@@ -155,6 +155,8 @@ into it ([how](docs/INSTALL.md#updating-to-a-new-version)), then press
   another program, or one that cannot be read, is never replaced.
 - `SHA256SUMS.txt` has LF line endings, so `sha256sum -c` checks it on
   Linux and macOS too.
+- A PDF export no longer leaves Edge's temporary profile folder behind: the
+  cleanup reports success only once that folder is gone.
 
 ## Privacy and safety
 
@@ -173,11 +175,22 @@ into it ([how](docs/INSTALL.md#updating-to-a-new-version)), then press
   upgrade it allows (for example `from-61-to-63`); it never allows a second.
 - Examples and fixtures are fully synthetic.
 
+## Validation
+
+On Windows 11 with Python 3.12: 13,862 unit and integration tests passed
+(8 skipped, 0 failed) on `85844e5`, and 645 browser tests passed on
+`2f38ad7`. The commits after them changed only the PDF export's Edge cleanup
+and the Windows launcher, checked again with focused tests. The release ZIP
+was installed clean, and an update from the published v0.2.0-beta.3 ZIP was
+rehearsed with synthetic data made by Beta 3: refused without a catalogue
+backup, then schema 49 to 63 with every application, note, score and resume
+kept. [VALIDATION.md](docs/VALIDATION.md) has every check and its commit.
+
 ## Known limits
 
 - Tested on Windows 11 only. macOS and Linux are not part of the release gate.
-- [FILL FROM THE RELEASE GATE: suite counts, skipped tests and the known
-  intermittent browser test, measured on the gated commit.]
+- The two full suites ran on earlier commits of this candidate, not on the
+  last one; the later changes were checked with focused tests.
 - The first opening of a large list still derives every deep level once
   (about 4 to 6 s warm). The cold start after a reboot has not been measured.
 - Workable postings are not closed automatically; presence is only observed,
